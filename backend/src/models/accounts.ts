@@ -1,0 +1,63 @@
+import { Schema, model } from 'mongoose';
+import { ref, roles, text, workspaceRef } from './shared.js';
+
+const email = { type: String, required: true as const, trim: true, lowercase: true, maxlength: 254 };
+
+export const User = model('User', new Schema({
+  name: text(100),
+  email: { ...email, unique: true },
+  title: { type: String, trim: true, maxlength: 100, default: '' },
+  // select: false keeps secrets out of query results unless explicitly requested
+  passwordHash: { type: String, required: true, select: false },
+  passwordChangedAt: { type: Date, default: Date.now },
+  twoFactor: {
+    enabled: { type: Boolean, default: false },
+    secret: { type: String, select: false },
+  },
+  preferences: {
+    theme: { type: String, enum: ['dark', 'light', 'system'], default: 'dark' },
+    density: { type: String, enum: ['comfortable', 'compact'], default: 'comfortable' },
+    timezone: { type: String, enum: ['UTC', 'CET', 'EST'], default: 'UTC' },
+    sessionAlerts: { type: Boolean, default: false },
+    notify: {
+      critical: { type: Boolean, default: true },
+      digest: { type: Boolean, default: false },
+      pipeline: { type: Boolean, default: true },
+      weekly: { type: Boolean, default: false },
+    },
+  },
+}, { timestamps: true }));
+
+/** Expired rows are deleted by MongoDB itself. */
+const expiresAt = { type: Date, required: true as const, expires: 0 };
+const tokenHash = { type: String, required: true as const, unique: true };
+
+export const Session = model('Session', new Schema({
+  user: { ...ref('User'), index: true },
+  tokenHash,
+  userAgent: { type: String, maxlength: 300, default: '' },
+  expiresAt,
+}, { timestamps: true }));
+
+export const PasswordReset = model('PasswordReset', new Schema({
+  user: { ...ref('User'), index: true }, tokenHash, expiresAt,
+}, { timestamps: true }));
+
+export const Workspace = model('Workspace', new Schema({
+  name: text(100),
+  scanCounter: { type: Number, default: 0 }, // source of the SCN-<n> numbers
+  githubInstallationIds: { type: [Number], default: [] },
+}, { timestamps: true }));
+
+export const Membership = model('Membership', new Schema({
+  workspace: workspaceRef,
+  user: { ...ref('User'), index: true },
+  role: { type: String, enum: roles, required: true },
+  lastActiveAt: Date,
+}, { timestamps: true }).index({ workspace: 1, user: 1 }, { unique: true }));
+
+export const Invite = model('Invite', new Schema({
+  workspace: workspaceRef, name: text(100), email,
+  role: { type: String, enum: roles, required: true },
+  invitedBy: ref('User'), tokenHash, expiresAt,
+}, { timestamps: true }).index({ workspace: 1, email: 1 }, { unique: true }));
