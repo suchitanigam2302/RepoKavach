@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, FileText, FileSpreadsheet, ShieldCheck, Bug, FolderGit2, ScanSearch } from 'lucide-react';
+import { Download, FileText, FileSpreadsheet, ShieldCheck, FolderGit2 } from 'lucide-react';
 import { PageHeader, EmptyState } from '@/components/common/ui';
 import { SearchInput, Select, Collapsible } from '@/components/common/controls';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';

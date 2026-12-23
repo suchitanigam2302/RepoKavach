@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  UserCircle, Bell, Lock, Palette, LogOut, Monitor, Moon, Sun,
+  Bell, Lock, Palette, LogOut, Monitor, Moon, Sun,
   CheckCircle2,
 } from 'lucide-react';
 import { PageHeader, ConfirmDialog, Tabs } from '@/components/common/ui';

@@ -9,11 +9,10 @@ import type { AppNotification } from '@/data/types';
 
 export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   const { setSearchOpen } = useApp();
-  const { repos } = useData();
   const { notifications, unreadCount, markRead, markAllRead, remove } = useNotifications();
   const [userMenu, setUserMenu] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [query, setQuery] = useState('');
+  const notifRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const location = window.location;
@@ -21,21 +20,13 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setUserMenu(false);
-        setNotifOpen(false);
-      }
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target)) setUserMenu(false);
+      if (!notifRef.current?.contains(target)) setNotifOpen(false);
     };
     document.addEventListener('mousedown', onClick);
     return () => document.removeEventListener('mousedown', onClick);
   }, []);
-
-  const suggestions = query.length > 1
-    ? [
-        ...navItems.filter((n) => n.label.toLowerCase().includes(query.toLowerCase())).slice(0, 3),
-        ...repos.filter((r) => r.name.toLowerCase().includes(query.toLowerCase())).slice(0, 3).map((r) => ({ to: '/repositories', label: `${r.name} (repository)` })),
-      ]
-    : [];
 
   return (
     <header className="sticky top-0 z-30 h-16 shrink-0 border-b border-white/[0.06] bg-surface-950/70 backdrop-blur-xl flex items-center gap-3 px-4 lg:px-6">
@@ -59,7 +50,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
           </kbd>
         </button>
 
-        <div className="relative" ref={menuRef}>
+        <div className="relative" ref={notifRef}>
           <button
             onClick={() => { setNotifOpen((v) => !v); setUserMenu(false); }}
             className="relative w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.05] transition-colors"
