@@ -1,43 +1,56 @@
-import { useState } from 'react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AppShell } from '@/components/layout/AppShell';
+import { Spinner } from '@/components/common/ui';
 import { AppProvider } from '@/context/AppContext';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { ToastProvider } from '@/context/ToastContext';
-import { DataProvider } from '@/context/DataContext';
-import { NotificationProvider } from '@/context/NotificationContext';
-import { Sidebar } from '@/components/layout/Sidebar';
-import { Topbar } from '@/components/layout/Topbar';
-import { AppRoutes } from '@/routes/AppRoutes';
+import AcceptInvite from '@/pages/Auth/AcceptInvite';
+import { AuthLayout } from '@/pages/Auth/AuthLayout';
+import ForgotPassword from '@/pages/Auth/ForgotPassword';
+import Login from '@/pages/Auth/Login';
+import Register from '@/pages/Auth/Register';
+import ResetPassword from '@/pages/Auth/ResetPassword';
+
+function Gate() {
+  const { status, user, retry } = useAuth();
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from ?? '/';
+
+  if (status === 'loading') {
+    return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-6 h-6 text-blue-400" /></div>;
+  }
+  if (status === 'offline') {
+    return (
+      <AuthLayout title="OSEC is unavailable" subtitle="The server could not be reached. Check that the backend is running.">
+        <button className="btn-primary w-full" onClick={retry}>Try again</button>
+      </AuthLayout>
+    );
+  }
+
+  const signedIn = status === 'signedIn';
+  const guestOnly = (page: React.ReactNode) => (signedIn ? <Navigate to={from} replace /> : page);
+  return (
+    <Routes>
+      <Route path="/login" element={guestOnly(<Login />)} />
+      <Route path="/register" element={guestOnly(<Register />)} />
+      <Route path="/forgot-password" element={guestOnly(<ForgotPassword />)} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/accept-invite" element={<AcceptInvite />} />
+      {/* The key gives each account fresh page state. */}
+      <Route path="*" element={signedIn ? <AppShell key={user?.id} /> : <Navigate to="/login" replace state={{ from: location.pathname }} />} />
+    </Routes>
+  );
+}
 
 export default function App() {
-  const [mobileOpen, setMobileOpen] = useState(false);
-
   return (
     <AppProvider>
       <ToastProvider>
-        <DataProvider>
-          <NotificationProvider>
-            <BrowserRouter>
-            <div className="min-h-screen bg-surface-950 relative">
-              <div
-                className="pointer-events-none fixed inset-0 opacity-60"
-                style={{
-                  background:
-                    'radial-gradient(600px circle at 15% 0%, rgba(59,130,246,0.08), transparent 55%), radial-gradient(700px circle at 85% 100%, rgba(139,92,246,0.06), transparent 55%)',
-                }}
-              />
-              <div className="relative flex min-h-screen">
-                <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
-                <div className="flex-1 flex flex-col min-w-0 min-h-screen">
-                  <Topbar onOpenMobile={() => setMobileOpen(true)} />
-                  <main className="flex-1 px-4 lg:px-6 py-8 max-w-[1600px] w-full mx-auto">
-                    <AppRoutes />
-                  </main>
-                </div>
-              </div>
-            </div>
-          </BrowserRouter>
-          </NotificationProvider>
-        </DataProvider>
+        <BrowserRouter>
+          <AuthProvider>
+            <Gate />
+          </AuthProvider>
+        </BrowserRouter>
       </ToastProvider>
     </AppProvider>
   );

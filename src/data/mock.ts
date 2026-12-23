@@ -1,6 +1,6 @@
 import type {
   Kpi, Repo, Scan, Vulnerability, PipelineRun, Policy, Integration,
-  TeamMember, SecurityAlert, ReportSummary, Severity,
+  SecurityAlert, ReportSummary, Severity,
 } from './types';
 
 export const kpis: Kpi[] = [
@@ -131,15 +131,6 @@ export const integrations: Integration[] = [
   { id: 'i4', name: 'Slack', category: 'Notifications', description: 'Send critical findings and pipeline results to a Slack channel.', connected: false, config: [{ label: 'Channel', value: '#security-alerts' }] },
   { id: 'i5', name: 'Email', category: 'Notifications', description: 'Daily digest and instant alerts for critical vulnerabilities.', connected: true, config: [{ label: 'Recipients', value: 'security@osec.dev' }, { label: 'Digest', value: 'Daily 09:00' }] },
   { id: 'i6', name: 'Jira', category: 'Issue Tracking', description: 'Create Jira tickets automatically for confirmed vulnerabilities.', connected: false, config: [{ label: 'Project', value: 'SEC' }] },
-];
-
-export const teamMembers: TeamMember[] = [
-  { id: 't1', name: 'Ava Martinez', email: 'ava@osec.dev', role: 'Admin', status: 'active', lastActive: '2 min ago', initials: 'AM' },
-  { id: 't2', name: 'Daniel Kim', email: 'daniel@osec.dev', role: 'Developer', status: 'active', lastActive: '1 hr ago', initials: 'DK' },
-  { id: 't3', name: 'Priya Nair', email: 'priya@osec.dev', role: 'Admin', status: 'active', lastActive: '3 hr ago', initials: 'PN' },
-  { id: 't4', name: 'Tom Becker', email: 'tom@osec.dev', role: 'Viewer', status: 'active', lastActive: 'Yesterday', initials: 'TB' },
-  { id: 't5', name: 'Lena Osei', email: 'lena@osec.dev', role: 'Developer', status: 'invited', lastActive: 'Pending', initials: 'LO' },
-  { id: 't6', name: 'Marcus Reid', email: 'marcus@osec.dev', role: 'Viewer', status: 'active', lastActive: '4 days ago', initials: 'MR' },
 ];
 
 export const alerts: SecurityAlert[] = [

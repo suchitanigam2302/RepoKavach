@@ -5,9 +5,9 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 
 await connectDb(env.MONGO_URI);
-const server = createApp().listen(env.PORT, (err) => {
+const server = createApp().listen(env.PORT, env.HOST, (err) => {
   if (err) throw err;
-  logger.info(`OSEC API listening on http://localhost:${env.PORT}`);
+  logger.info(`OSEC API listening on http://${env.HOST}:${env.PORT}`);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

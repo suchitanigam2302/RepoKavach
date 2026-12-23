@@ -93,8 +93,8 @@ export interface TeamMember {
   email: string;
   role: 'Admin' | 'Developer' | 'Viewer';
   status: 'active' | 'invited';
-  lastActive: string;
-  initials: string;
+  lastActiveAt: string | null;
+  isYou: boolean;
 }
 
 export interface SecurityAlert {

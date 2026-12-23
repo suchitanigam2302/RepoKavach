@@ -1,23 +1,49 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
-  Bell, Lock, Palette, LogOut, Monitor, Moon, Sun,
+  Bell, Palette, LogOut, Monitor, Moon, Sun,
   CheckCircle2,
 } from 'lucide-react';
 import { PageHeader, ConfirmDialog, Tabs } from '@/components/common/ui';
 import { Toggle, Select } from '@/components/common/controls';
+import { useAccount, useAuth, type Account } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { api, errorMessage } from '@/lib/api';
+import { initialsOf } from '@/lib/format';
+import { Labeled, SaveRow, SectionHeader } from './parts';
+import { SecurityTab } from './SecurityTab';
 
 export default function Settings() {
   const { toast } = useToast();
-  const navigate = useNavigate();
+  const user = useAccount();
+  const { setUser, signOut } = useAuth();
   const [tab, setTab] = useState('profile');
   const [logoutOpen, setLogoutOpen] = useState(false);
 
-  const [profile, setProfile] = useState({ name: 'Ava Martinez', email: 'ava@osec.dev', title: 'Security Admin' });
-  const [notifications, setNotifications] = useState({ critical: true, digest: true, pipeline: false, weekly: true });
-  const [prefs, setPrefs] = useState({ theme: 'dark', density: 'comfortable', timezone: 'UTC' });
-  const [security, setSecurity] = useState({ twoFactor: true, sessionAlerts: false });
+  const [profile, setProfile] = useState({ name: user.name, email: user.email, title: user.title });
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [prefs, setPrefs] = useState(user.preferences);
+  const [saving, setSaving] = useState(false);
+  const notifications = user.preferences.notify;
+  const emailChanged = profile.email.trim().toLowerCase() !== user.email;
+
+  const save = async (path: string, body: object, title: string, message: string, type: 'success' | 'info' = 'success') => {
+    setSaving(true);
+    try {
+      setUser((await api.patch<Account>(path, body)).data);
+      toast(type, title, message);
+      return true;
+    } catch (err) {
+      toast('error', 'Could not save', errorMessage(err));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveProfile = async () => {
+    const body = { ...profile, ...(emailChanged && { currentPassword }) };
+    if (await save('/me', body, 'Profile saved', 'Your account details have been updated.')) setCurrentPassword('');
+  };
 
   return (
     <div className="max-w-4xl">
@@ -41,11 +67,11 @@ export default function Settings() {
           <div className="p-6 space-y-5">
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xl font-bold text-white">
-                AM
+                {initialsOf(user.name)}
               </div>
               <div>
-                <p className="text-sm font-semibold text-white">{profile.name}</p>
-                <p className="text-xs text-slate-500">{profile.title} · osec-labs</p>
+                <p className="text-sm font-semibold text-white">{user.name}</p>
+                <p className="text-xs text-slate-500">{user.title || user.role} · {user.workspace.name}</p>
               </div>
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
@@ -61,8 +87,13 @@ export default function Settings() {
               <Labeled label="Language">
                 <Select value="en" onChange={() => {}} options={[{ value: 'en', label: 'English' }]} />
               </Labeled>
+              {emailChanged && (
+                <Labeled label="Current password (needed to change your email)">
+                  <input type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="input-field" />
+                </Labeled>
+              )}
             </div>
-            <SaveRow onSave={() => toast('success', 'Profile saved', 'Your account details have been updated.')} />
+            <SaveRow onSave={saveProfile} disabled={saving || !profile.name.trim() || (emailChanged && !currentPassword)} />
           </div>
         )}
 
@@ -83,8 +114,7 @@ export default function Settings() {
                 <Toggle
                   checked={notifications[key]}
                   onChange={(v) => {
-                    setNotifications((prev) => ({ ...prev, [key]: v }));
-                    toast('info', 'Preference updated', `${title} ${v ? 'enabled' : 'disabled'}.`);
+                    void save('/me/preferences', { notify: { [key]: v } }, 'Preference updated', `${title} ${v ? 'enabled' : 'disabled'}.`, 'info');
                   }}
                 />
               </div>
@@ -92,38 +122,7 @@ export default function Settings() {
           </div>
         )}
 
-        {tab === 'security' && (
-          <div className="p-6 space-y-3">
-            <SectionHeader icon={Lock} title="Security settings" desc="Protect your account with additional controls." />
-            {([
-              ['twoFactor', 'Two-factor authentication', 'Require a verification code from an authenticator app at sign-in.'],
-              ['sessionAlerts', 'New device alerts', 'Email me when a new device signs in to my account.'],
-            ] as const).map(([key, title, desc]) => (
-              <div key={key} className="flex items-center gap-4 px-4 py-3.5 rounded-lg bg-white/[0.02] border border-white/[0.04]">
-                <div className="flex-1">
-                  <p className="text-sm font-medium text-white">{title}</p>
-                  <p className="text-xs text-slate-500">{desc}</p>
-                </div>
-                <Toggle
-                  checked={security[key]}
-                  onChange={(v) => {
-                    setSecurity((prev) => ({ ...prev, [key]: v }));
-                    toast('info', 'Security setting updated', `${title} ${v ? 'enabled' : 'disabled'}.`);
-                  }}
-                />
-              </div>
-            ))}
-            <div className="flex items-center justify-between px-4 py-3.5 rounded-lg bg-white/[0.02] border border-white/[0.04]">
-              <div>
-                <p className="text-sm font-medium text-white">Password</p>
-                <p className="text-xs text-slate-500">Last changed 3 months ago.</p>
-              </div>
-              <button className="btn-secondary !py-2 text-xs" onClick={() => toast('info', 'Password reset sent', 'Check your inbox for the reset link.')}>
-                Change password
-              </button>
-            </div>
-          </div>
-        )}
+        {tab === 'security' && <SecurityTab />}
 
         {tab === 'preferences' && (
           <div className="p-6 space-y-5">
@@ -140,7 +139,7 @@ export default function Settings() {
                     key={id}
                     onClick={() => {
                       setPrefs((p) => ({ ...p, theme: id }));
-                      if (id !== 'dark') toast('warning', 'Theme preview', 'The light and system themes arrive with the backend phase — dark stays active for now.');
+                      if (id !== 'dark') toast('warning', 'Theme preview', 'Light and system themes are not available yet, so dark stays active.');
                       else toast('info', 'Theme', 'Dark theme is active.');
                     }}
                     className={`flex flex-col items-center gap-2 px-4 py-5 rounded-lg border transition-all ${
@@ -160,19 +159,19 @@ export default function Settings() {
               <Labeled label="Layout density">
                 <Select
                   value={prefs.density}
-                  onChange={(v) => { setPrefs((p) => ({ ...p, density: v })); toast('info', 'Density updated', `Layout set to ${v}.`); }}
+                  onChange={(v) => { setPrefs((p) => ({ ...p, density: v as typeof p.density })); }}
                   options={[{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }]}
                 />
               </Labeled>
               <Labeled label="Timezone">
                 <Select
                   value={prefs.timezone}
-                  onChange={(v) => setPrefs((p) => ({ ...p, timezone: v }))}
+                  onChange={(v) => setPrefs((p) => ({ ...p, timezone: v as typeof p.timezone }))}
                   options={[{ value: 'UTC', label: 'UTC' }, { value: 'CET', label: 'CET (Berlin)' }, { value: 'EST', label: 'EST (New York)' }]}
                 />
               </Labeled>
             </div>
-            <SaveRow onSave={() => toast('success', 'Preferences saved', 'Your display settings have been updated.')} />
+            <SaveRow disabled={saving} onSave={() => save('/me/preferences', { density: prefs.density, timezone: prefs.timezone }, 'Preferences saved', 'Your display settings have been updated.')} />
           </div>
         )}
       </div>
@@ -192,41 +191,12 @@ export default function Settings() {
       <ConfirmDialog
         open={logoutOpen}
         onClose={() => setLogoutOpen(false)}
-        onConfirm={() => { setLogoutOpen(false); toast('success', 'Signed out', 'This is a prototype — you remain signed in.'); navigate('/'); }}
+        onConfirm={() => { setLogoutOpen(false); signOut().catch((err) => toast('error', 'Could not sign out', errorMessage(err))); }}
         title="Log out of OSEC?"
         message="You will be returned to the sign-in screen. Any unsaved dashboard filters will be cleared."
         confirmLabel="Log out"
         danger
       />
-    </div>
-  );
-}
-
-function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <label className="block text-xs font-medium text-slate-400 mb-1.5">{label}</label>
-      {children}
-    </div>
-  );
-}
-
-function SaveRow({ onSave }: { onSave: () => void }) {
-  return (
-    <div className="flex justify-end pt-2 border-t border-white/[0.05]">
-      <button className="btn-primary" onClick={onSave}>Save Changes</button>
-    </div>
-  );
-}
-
-function SectionHeader({ icon: Icon, title, desc }: { icon: typeof Bell; title: string; desc: string }) {
-  return (
-    <div className="flex items-center gap-3 pb-1">
-      <Icon className="w-4 h-4 text-blue-400" />
-      <div>
-        <p className="text-sm font-semibold text-white">{title}</p>
-        <p className="text-xs text-slate-500">{desc}</p>
-      </div>
     </div>
   );
 }

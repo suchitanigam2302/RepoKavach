@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Bell, ChevronDown, Search, Menu, LogOut, Settings, UserCircle, CheckCheck, X, ScanSearch, Bug, XCircle, Info } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useAccount, useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
+import { errorMessage } from '@/lib/api';
+import { initialsOf } from '@/lib/format';
 import { useData } from '@/context/DataContext';
 import { useNotifications } from '@/context/NotificationContext';
 import { navItems } from './Sidebar';
@@ -9,13 +13,16 @@ import type { AppNotification } from '@/data/types';
 
 export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   const { setSearchOpen } = useApp();
+  const user = useAccount();
+  const { signOut } = useAuth();
+  const { toast } = useToast();
   const { notifications, unreadCount, markRead, markAllRead, remove } = useNotifications();
   const [userMenu, setUserMenu] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const location = window.location;
+  const location = useLocation();
   const current = navItems.find((n) => n.to === location.pathname);
 
   useEffect(() => {
@@ -102,16 +109,16 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
             className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-white/[0.05] transition-colors"
           >
             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white">
-              AM
+              {initialsOf(user.name)}
             </div>
-            <span className="hidden xl:block text-sm font-medium text-slate-200">Ava Martinez</span>
+            <span className="hidden xl:block text-sm font-medium text-slate-200">{user.name}</span>
             <ChevronDown className="hidden xl:block w-3.5 h-3.5 text-slate-500" />
           </button>
           {userMenu && (
             <div className="absolute right-0 mt-2 w-52 glass-panel bg-surface-850/95 p-1.5 shadow-glass">
               <div className="px-3 py-2.5 border-b border-white/[0.06] mb-1.5">
-                <p className="text-sm font-semibold text-white">Ava Martinez</p>
-                <p className="text-xs text-slate-500">ava@osec.dev</p>
+                <p className="text-sm font-semibold text-white">{user.name}</p>
+                <p className="text-xs text-slate-500">{user.email}</p>
               </div>
               {[
                 { icon: UserCircle, label: 'Profile', to: '/settings' },
@@ -127,7 +134,9 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
                   {i.label}
                 </Link>
               ))}
-              <button className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-red-400 hover:bg-red-500/10 transition-colors">
+              <button
+                onClick={() => signOut().catch((err) => toast('error', 'Could not sign out', errorMessage(err)))}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-red-400 hover:bg-red-500/10 transition-colors">
                 <LogOut className="w-4 h-4" />
                 Log out
               </button>

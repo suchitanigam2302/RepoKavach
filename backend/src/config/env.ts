@@ -9,6 +9,7 @@ const hexKey = z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex characters');
 const result = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    HOST: z.string().default('127.0.0.1'), // set 0.0.0.0 to accept other computers
     PORT: z.coerce.number().int().positive().default(4000),
     APP_URL: z.url().default('http://localhost:5173'),
     MONGO_URI: z.string().startsWith('mongodb'),

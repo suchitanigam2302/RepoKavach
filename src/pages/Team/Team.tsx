@@ -1,25 +1,54 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { UserPlus, Users, Trash2, Shield, Mail } from 'lucide-react';
-import { PageHeader, Modal, ConfirmDialog, EmptyState, Tabs } from '@/components/common/ui';
+import { PageHeader, Modal, ConfirmDialog, EmptyState, SkeletonRows, Tabs } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
-import { useData } from '@/context/DataContext';
+import { useAccount } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { TeamMember } from '@/data/types';
+import { api, errorMessage } from '@/lib/api';
+import { initialsOf, timeAgo } from '@/lib/format';
 
 const roleMeta: Record<TeamMember['role'], { badge: string; desc: string }> = {
-  Admin: { badge: 'bg-violet-500/10 text-violet-300 border-violet-500/30', desc: 'Full access: manage scans, policies, members and billing.' },
+  Admin: { badge: 'bg-violet-500/10 text-violet-300 border-violet-500/30', desc: 'Full access: manage scans, policies, members and integrations.' },
   Developer: { badge: 'bg-blue-500/10 text-blue-300 border-blue-500/30', desc: 'Run scans, triage findings and configure repositories.' },
   Viewer: { badge: 'bg-slate-500/10 text-slate-300 border-slate-500/30', desc: 'Read-only access to dashboards, reports and history.' },
 };
 
 export default function Team() {
-  const { team, addMember, removeMember } = useData();
+  const isAdmin = useAccount().role === 'Admin';
   const { toast } = useToast();
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [roleTab, setRoleTab] = useState('all');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<TeamMember | null>(null);
   const [invite, setInvite] = useState({ name: '', email: '', role: 'Developer' as TeamMember['role'] });
+
+  const load = useCallback(async () => {
+    try {
+      setTeam((await api.get<TeamMember[]>('/team')).data);
+      setLoadState('ready');
+    } catch {
+      setLoadState('error');
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  /** Runs a change, then reloads so the page always shows what the server has. */
+  const act = async (task: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await task();
+    } catch (err) {
+      toast('error', 'That did not work', errorMessage(err));
+    } finally {
+      setBusy(false);
+      await load();
+    }
+  };
 
   const filtered = useMemo(
     () =>
@@ -31,13 +60,23 @@ export default function Team() {
     [team, query, roleTab]
   );
 
-  const sendInvite = () => {
-    const initials = invite.name.split(' ').map((p) => p[0]).join('').toUpperCase().slice(0, 2) || '?';
-    addMember({ ...invite, status: 'invited', lastActive: 'Pending', initials });
-    toast('success', 'Invitation sent', `${invite.name} will receive an email at ${invite.email}.`);
+  const sendInvite = () => act(async () => {
+    const { data } = await api.post<{ emailSent: boolean }>('/team/invites', invite);
+    if (data.emailSent) toast('success', 'Invitation sent', `${invite.name} will receive an email at ${invite.email}.`);
+    else toast('warning', 'Invitation saved, but the email failed', 'Check the email settings, then invite them again.');
     setInviteOpen(false);
     setInvite({ name: '', email: '', role: 'Developer' });
-  };
+  });
+
+  const changeRole = (m: TeamMember, role: string) => act(async () => {
+    await api.patch(`/team/${m.id}`, { role });
+    toast('info', 'Role updated', `${m.name} is now ${role === 'Admin' ? 'an' : 'a'} ${role}.`);
+  });
+
+  const remove = (m: TeamMember) => act(async () => {
+    await api.delete(`/team/${m.id}`);
+    toast('info', 'Member removed', `${m.name} no longer has access to this workspace.`);
+  });
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invite.email);
 
@@ -47,7 +86,7 @@ export default function Team() {
         breadcrumb={['Dashboard', 'Team & Access']}
         title="Team & Access"
         subtitle="Manage who can view, scan and administer your OSEC workspace."
-        actions={
+        actions={isAdmin &&
           <button className="btn-primary" onClick={() => setInviteOpen(true)}>
             <UserPlus className="w-4 h-4" /> Invite Member
           </button>
@@ -85,7 +124,16 @@ export default function Team() {
           <SearchInput value={query} onChange={setQuery} placeholder="Search by name or email..." className="sm:max-w-xs" />
         </div>
 
-        {filtered.length === 0 ? (
+        {loadState === 'loading' ? (
+          <SkeletonRows />
+        ) : loadState === 'error' ? (
+          <EmptyState
+            icon={Users}
+            title="Could not load the team"
+            description="The server did not respond as expected."
+            action={<button className="btn-secondary" onClick={load}>Try again</button>}
+          />
+        ) : filtered.length === 0 ? (
           <EmptyState icon={Users} title="No members found" description="Try a different search or invite someone new." />
         ) : (
           <div className="overflow-x-auto">
@@ -105,10 +153,10 @@ export default function Team() {
                     <td className="table-cell">
                       <span className="flex items-center gap-3">
                         <span className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500/40 to-violet-500/40 border border-white/[0.08] flex items-center justify-center text-xs font-bold text-white shrink-0">
-                          {m.initials}
+                          {initialsOf(m.name)}
                         </span>
                         <span className="min-w-0">
-                          <span className="block font-medium text-white text-sm truncate">{m.name}</span>
+                          <span className="block font-medium text-white text-sm truncate">{m.name}{m.isYou && ' (you)'}</span>
                           <span className="block text-xs text-slate-500 truncate">{m.email}</span>
                         </span>
                       </span>
@@ -116,7 +164,8 @@ export default function Team() {
                     <td className="table-cell">
                       <Select
                         value={m.role}
-                        onChange={(v) => toast('info', 'Role updated', `${m.name} is now a ${v}.`)}
+                        onChange={(v) => changeRole(m, v)}
+                        disabled={!isAdmin || busy}
                         options={[
                           { value: 'Admin', label: 'Admin' },
                           { value: 'Developer', label: 'Developer' },
@@ -132,15 +181,15 @@ export default function Team() {
                         <span className="badge bg-yellow-500/10 border-yellow-500/30 text-yellow-400">Invited</span>
                       )}
                     </td>
-                    <td className="table-cell text-xs text-slate-400">{m.lastActive}</td>
+                    <td className="table-cell text-xs text-slate-400">{m.status === 'invited' ? 'Pending' : timeAgo(m.lastActiveAt)}</td>
                     <td className="table-cell">
-                      <button
+                      {isAdmin && <button
                         onClick={() => setPendingDelete(m)}
                         className="p-1.5 rounded text-slate-500 hover:text-red-400 transition-colors"
                         aria-label={`Remove ${m.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 ))}
@@ -157,7 +206,7 @@ export default function Team() {
         footer={
           <>
             <button className="btn-secondary" onClick={() => setInviteOpen(false)}>Cancel</button>
-            <button className="btn-primary" onClick={sendInvite} disabled={!invite.name.trim() || !emailValid}>
+            <button className="btn-primary" onClick={sendInvite} disabled={!invite.name.trim() || !emailValid || busy}>
               <Mail className="w-4 h-4" /> Send Invite
             </button>
           </>
@@ -198,10 +247,7 @@ export default function Team() {
         open={!!pendingDelete}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) {
-            removeMember(pendingDelete.id);
-            toast('info', 'Member removed', `${pendingDelete.name} no longer has access to this workspace.`);
-          }
+          if (pendingDelete) void remove(pendingDelete);
           setPendingDelete(null);
         }}
         title="Remove member?"

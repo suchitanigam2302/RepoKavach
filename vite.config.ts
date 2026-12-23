@@ -10,6 +10,11 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  server: {
+    port: 5180, // must match APP_URL in .env
+    strictPort: true,
+    proxy: { '/api': 'http://127.0.0.1:4000' },
+  },
   optimizeDeps: {
     exclude: ['lucide-react'],
   },

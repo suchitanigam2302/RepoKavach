@@ -5,6 +5,8 @@ import {
   Wrench, ScrollText, HelpCircle,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useAccount } from '@/context/AuthContext';
+import { initialsOf } from '@/lib/format';
 import { motion } from 'framer-motion';
 
 export const navItems = [
@@ -26,6 +28,7 @@ export const navItems = [
 
 export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMobile: () => void }) {
   const { sidebarCollapsed, toggleSidebar } = useApp();
+  const user = useAccount();
   const location = useLocation();
 
   return (
@@ -80,12 +83,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; on
         <div className="shrink-0 border-t border-white/[0.06] p-3">
           <div className={`flex items-center gap-3 ${sidebarCollapsed ? 'justify-center' : ''}`}>
             <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
-              AM
+              {initialsOf(user.name)}
             </div>
             {!sidebarCollapsed && (
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-white truncate">Ava Martinez</p>
-                <p className="text-[10px] text-slate-500">Security Admin</p>
+                <p className="text-xs font-semibold text-white truncate">{user.name}</p>
+                <p className="text-[10px] text-slate-500">{user.title || user.role}</p>
               </div>
             )}
             <button
