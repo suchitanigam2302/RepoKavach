@@ -14,7 +14,7 @@ const result = z
     MONGO_URI: z.string().startsWith('mongodb'),
     JWT_ACCESS_SECRET: hexKey,
     ENCRYPTION_KEY: hexKey,
-    SMTP_URL: z.string().default('smtp://localhost:1025'),
+    SMTP_URL: z.string().default('') /* empty = print emails to the console */,
     MAIL_FROM: z.string().default('OSEC <no-reply@osec.local>'),
   })
   .safeParse(process.env);

@@ -12,7 +12,9 @@ export const User = model('User', new Schema({
   passwordChangedAt: { type: Date, default: Date.now },
   twoFactor: {
     enabled: { type: Boolean, default: false },
-    secret: { type: String, select: false },
+    secret: { type: String, select: false }, // encrypted
+    lastStep: { type: Number, select: false }, // stops a code being used twice
+    recoveryHashes: { type: [String], select: false },
   },
   preferences: {
     theme: { type: String, enum: ['dark', 'light', 'system'], default: 'dark' },
@@ -34,7 +36,10 @@ const tokenHash = { type: String, required: true as const, unique: true };
 
 export const Session = model('Session', new Schema({
   user: { ...ref('User'), index: true },
+  workspace: workspaceRef,
   tokenHash,
+  previousHash: { type: String, index: true },
+  rotatedAt: Date,
   userAgent: { type: String, maxlength: 300, default: '' },
   expiresAt,
 }, { timestamps: true }));
