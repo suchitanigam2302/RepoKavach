@@ -20,5 +20,6 @@ Scans run directly on the server for now, not in a container. The scanners only 
 - Frontend: `npm run typecheck`, `npm run lint`, `npm run build`
 - Backend: `npm run typecheck`, `npm test` (the first run downloads MongoDB, about 740 MB)
 - Guided tour with a real scan, app running: `node e2e/demo.mjs` (`--check` for a hidden run)
+- OSEC next to its live database records: `node e2e/database.mjs` (after the guided tour)
 - Buttons and exports in a browser, with real scans: `node e2e/actions.mjs`
 - Sign-in flow in a browser: `node e2e/auth.mjs <backend log file> <screenshot folder>`
