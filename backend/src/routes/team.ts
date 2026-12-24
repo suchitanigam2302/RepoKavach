@@ -3,12 +3,14 @@ import type { Types } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { Invite, Membership, Session, User, Workspace } from '../models/index.js';
+import { Finding, Invite, Membership, Repository, Session, User, Workspace } from '../models/index.js';
 import { roles } from '../models/shared.js';
 import { logActivity } from '../services/activity.js';
+import { disconnectAccount } from '../services/githubAccess.js';
 import { sendMail } from '../services/mailer.js';
+import { cancelScan, removeRepository } from '../services/scans.js';
 import { hashToken, randomToken } from '../utils/crypto.js';
-import { conflict, notFound } from '../utils/errors.js';
+import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { objectId, parse } from '../utils/validate.js';
 
 export const team = Router();
@@ -26,9 +28,9 @@ team.get('/', async (req, res) => {
   res.json([
     ...members.filter((m) => m.user).map((m) => ({
       id: String(m._id), name: m.user!.name, email: m.user!.email, role: m.role, status: 'active',
-      lastActiveAt: m.lastActiveAt ?? null, isYou: m.user!._id.equals(req.auth!.user),
+      reportsTo: m.reportsTo ? String(m.reportsTo) : null, lastActiveAt: m.lastActiveAt ?? null, isYou: m.user!._id.equals(req.auth!.user),
     })),
-    ...invites.map((i) => ({ id: String(i._id), name: i.name, email: i.email, role: i.role, status: 'invited', lastActiveAt: null, isYou: false })),
+    ...invites.map((i) => ({ id: String(i._id), name: i.name, email: i.email, role: i.role, status: 'invited', reportsTo: null, lastActiveAt: null, isYou: false })),
   ]);
 });
 
@@ -78,6 +80,26 @@ team.patch('/:id', admin, async (req, res) => {
   res.status(204).end();
 });
 
+/** Sets the direct manager. The reporting line decides who is N+2 for approving fixes. */
+team.put('/:id/manager', admin, async (req, res) => {
+  const { id } = parse(params, req.params);
+  const { reportsTo } = parse(z.object({ reportsTo: objectId.nullable() }), req.body);
+  const { workspace, user } = req.auth!;
+  const members = await Membership.find({ workspace }).lean();
+  const byId = new Map(members.map((m) => [String(m._id), m]));
+  const member = byId.get(id);
+  if (!member || (reportsTo && !byId.has(reportsTo))) throw notFound('Member');
+  const passed = new Set<string>();
+  for (let up = reportsTo; up && !passed.has(up); up = byId.get(up)?.reportsTo?.toString() ?? null) {
+    if (up === id) throw badRequest('People cannot report to themselves, directly or through others.');
+    passed.add(up);
+  }
+  await Membership.updateOne({ _id: id, workspace }, { reportsTo });
+  const email = async (m?: (typeof members)[number]) => m && (await User.findById(m.user).lean())?.email;
+  await logActivity(workspace, user, { type: 'team', action: 'changed the manager of', target: `${await email(member)} to ${reportsTo ? await email(byId.get(reportsTo)) : 'nobody'}` });
+  res.status(204).end();
+});
+
 team.delete('/:id', admin, async (req, res) => {
   const { id } = parse(params, req.params);
   const { workspace, user } = req.auth!;
@@ -86,6 +108,14 @@ team.delete('/:id', admin, async (req, res) => {
   if (removed) {
     await keepAnAdmin(workspace, () => Membership.create(removed));
     await Session.deleteMany({ user: removed.user, workspace });
+    // Their GitHub permission leaves with them, and so does what they never shared. Shared repositories stay without access until somebody adds them again.
+    await disconnectAccount(workspace, removed.user);
+    for (const { _id } of await Repository.find({ workspace, githubUser: removed.user, shared: false }).select('_id').lean()) {
+      await cancelScan({ repository: _id });
+      await removeRepository(_id);
+    }
+    await Finding.updateMany({ workspace, 'remediation.task.assignee': removed.user }, { $set: { 'remediation.task': null } });
+    await Membership.updateMany({ workspace, reportsTo: removed._id }, { reportsTo: removed.reportsTo ?? null }); // close the gap in the reporting line
   } else if (!invite) throw notFound('Member');
   const person = removed ? (await User.findById(removed.user).lean())?.email : invite?.email;
   await logActivity(workspace, user, { type: 'team', action: 'removed', target: person ?? 'a member' });

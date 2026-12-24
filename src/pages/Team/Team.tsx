@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { UserPlus, Users, Trash2, Shield, Mail } from 'lucide-react';
 import { PageHeader, Modal, ConfirmDialog, EmptyState, SkeletonRows, Tabs } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
-import { useAccount } from '@/context/AuthContext';
+import { useAccount, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { TeamMember } from '@/data/types';
 import { api, errorMessage } from '@/lib/api';
+import { useRecoveries } from '@/lib/connection';
 import { initialsOf, timeAgo } from '@/lib/format';
 
 const roleMeta: Record<TeamMember['role'], { badge: string; desc: string }> = {
@@ -16,6 +17,7 @@ const roleMeta: Record<TeamMember['role'], { badge: string; desc: string }> = {
 
 export default function Team() {
   const isAdmin = useAccount().role === 'Admin';
+  const { refreshUser } = useAuth();
   const { toast } = useToast();
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -35,7 +37,8 @@ export default function Team() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  const recoveries = useRecoveries();
+  useEffect(() => { void load(); }, [load, recoveries]); // again when an outage ends
 
   /** Runs a change, then reloads so the page always shows what the server has. */
   const act = async (task: () => Promise<void>) => {
@@ -71,6 +74,12 @@ export default function Team() {
   const changeRole = (m: TeamMember, role: string) => act(async () => {
     await api.patch(`/team/${m.id}`, { role });
     toast('info', 'Role updated', `${m.name} is now ${role === 'Admin' ? 'an' : 'a'} ${role}.`);
+    if (m.isYou) await refreshUser();
+  });
+
+  const changeManager = (m: TeamMember, manager: string) => act(async () => {
+    await api.put(`/team/${m.id}/manager`, { reportsTo: manager || null });
+    toast('info', 'Reporting line updated', m.name);
   });
 
   const remove = (m: TeamMember) => act(async () => {
@@ -85,7 +94,7 @@ export default function Team() {
       <PageHeader
         breadcrumb={['Dashboard', 'Team & Access']}
         title="Team & Access"
-        subtitle="Manage who can view, scan and administer your RepoKavach workspace."
+        subtitle="Manage who can view, scan and administer your RepoKavach workspace. Fixes are approved two levels up the reporting line (N+2)."
         actions={isAdmin &&
           <button className="btn-primary" onClick={() => setInviteOpen(true)}>
             <UserPlus className="w-4 h-4" /> Invite Member
@@ -137,11 +146,12 @@ export default function Team() {
           <EmptyState icon={Users} title="No members found" description="Try a different search or invite someone new." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px]">
+            <table className="w-full min-w-[820px]">
               <thead>
                 <tr className="border-b border-white/[0.06]">
                   <th className="table-head">Member</th>
                   <th className="table-head">Role</th>
+                  <th className="table-head">Reports To</th>
                   <th className="table-head">Status</th>
                   <th className="table-head">Last Active</th>
                   <th className="table-head"></th>
@@ -163,6 +173,7 @@ export default function Team() {
                     </td>
                     <td className="table-cell">
                       <Select
+                        label={`Role of ${m.name}`}
                         value={m.role}
                         onChange={(v) => changeRole(m, v)}
                         disabled={!isAdmin || busy}
@@ -173,6 +184,18 @@ export default function Team() {
                         ]}
                         className="!w-32 !py-1.5 !text-xs"
                       />
+                    </td>
+                    <td className="table-cell">
+                      {m.status === 'active' ? (
+                        <Select
+                          label={`Manager of ${m.name}`}
+                          value={m.reportsTo ?? ''}
+                          onChange={(v) => changeManager(m, v)}
+                          disabled={!isAdmin || busy}
+                          options={[{ value: '', label: 'Nobody' }, ...team.filter((t) => t.status === 'active' && t.id !== m.id).map((t) => ({ value: t.id, label: t.name }))]}
+                          className="!w-40 !py-1.5 !text-xs"
+                        />
+                      ) : <span className="text-xs text-slate-500">—</span>}
                     </td>
                     <td className="table-cell">
                       {m.status === 'active' ? (
@@ -215,12 +238,13 @@ export default function Team() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Full name</label>
-            <input value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} className="input-field" placeholder="Jane Cooper" />
+            <input aria-label="Full name" maxLength={100} value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} className="input-field" placeholder="Jane Cooper" />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Work email</label>
             <input
               type="email"
+              aria-label="Work email"
               value={invite.email}
               onChange={(e) => setInvite({ ...invite, email: e.target.value })}
               className={`input-field ${invite.email && !emailValid ? 'border-red-500/50' : ''}`}
@@ -231,6 +255,7 @@ export default function Team() {
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Role</label>
             <Select
+              label="Role"
               value={invite.role}
               onChange={(v) => setInvite({ ...invite, role: v as TeamMember['role'] })}
               options={[
@@ -251,7 +276,7 @@ export default function Team() {
           setPendingDelete(null);
         }}
         title="Remove member?"
-        message={`${pendingDelete?.name ?? ''} will immediately lose access to this RepoKavach workspace.`}
+        message={`${pendingDelete?.name ?? ''} will immediately lose access to this RepoKavach workspace. Their GitHub connection ends, and personal repositories they never shared are deleted with their results. Shared ones stay, but can no longer be scanned.`}
         confirmLabel="Remove"
       />
     </div>

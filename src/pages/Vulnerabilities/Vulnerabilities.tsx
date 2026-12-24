@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Bug, MapPin, Wrench, FileCode, CheckCircle2, EyeOff } from 'lucide-react';
 import { PageHeader, EmptyState, Tabs, StatusBadge } from '@/components/common/ui';
+import { ClosurePanel } from '@/components/common/ClosurePanel';
+import { TaskPanel } from '@/components/common/TaskPanel';
 import { SearchInput, Select, Toggle } from '@/components/common/controls';
 import { Loadable, Pager } from '@/components/common/data';
 import { useAccount, useCanEdit } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { severityMeta } from '@/data/status';
+import { remediationMeta, severityMeta } from '@/data/status';
 import type { Finding, FindingPage, Severity } from '@/data/types';
 import { api } from '@/lib/api';
 import { formatDate, location } from '@/lib/format';
@@ -13,6 +15,9 @@ import { useAction } from '@/lib/useAction';
 import { query as toQuery, useApi, useDebounced } from '@/lib/useApi';
 
 const LIMIT = 25;
+
+/** Where the finding is on its way to being closed. */
+const statusOf = (f: Finding) => (f.status === 'ignored' ? { label: 'Ignored', text: 'text-slate-500' } : remediationMeta[f.remediation.status]);
 
 const severities: Severity[] = ['critical', 'high', 'medium', 'low'];
 
@@ -154,9 +159,7 @@ export default function Vulnerabilities() {
                         </span>
                       </td>
                       <td className="table-cell">
-                        <span className={`text-xs font-medium ${
-                          v.status === 'open' ? 'text-yellow-400' : v.status === 'resolved' ? 'text-emerald-400' : 'text-slate-500'
-                        }`}>{v.status === 'open' ? 'Open' : v.status === 'resolved' ? 'Resolved' : 'Ignored'}</span>
+                        <span className={`text-xs font-medium whitespace-nowrap ${statusOf(v).text}`}>{statusOf(v).label}</span>
                       </td>
                       <td className="table-cell">
                         <span className="text-xs font-medium text-blue-400">View</span>
@@ -199,7 +202,7 @@ export default function Vulnerabilities() {
                   icon={<FileCode className="w-3.5 h-3.5" />}
                 />
                 <Detail label="Found by" value={`${selected.scanner} on ${selected.branch}`} />
-                <Detail label="Current status" value={selected.status === 'open' ? 'Open' : selected.status === 'resolved' ? 'Resolved' : 'Ignored'} />
+                <Detail label="Current status" value={statusOf(selected).label} />
               </div>
 
               <section>
@@ -216,7 +219,10 @@ export default function Vulnerabilities() {
 
               {selected.falsePositiveReason && <p className="text-sm text-slate-400">Ignored because: {selected.falsePositiveReason}</p>}
 
-              {canEdit && (reason === null ? (
+              <TaskPanel key={`task-${selected.id}`} finding={selected} onChanged={async () => { select((await api.get<FindingPage>(`/findings?finding=${selected.id}`)).data.items[0] ?? null); await state.reload(); }} />
+              <ClosurePanel key={selected.id} finding={selected} onChanged={async (f) => { select(f); await state.reload(); }} />
+
+              {canEdit && (!selected.mandatory || selected.status === 'ignored') && (reason === null ? (
                 <div className="flex flex-wrap gap-3 pt-2">
                   {selected.status === 'open' ? (
                     <>

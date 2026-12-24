@@ -1,25 +1,44 @@
-import { Router } from 'express';
-import type { InferSchemaType, Types } from 'mongoose';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { Finding, Repository } from '../models/index.js';
-import { severities } from '../models/shared.js';
+import { Finding, Repository, User } from '../models/index.js';
+import { mandatorySeverities, remediationStatuses, severities } from '../models/shared.js';
 import { logActivity } from '../services/activity.js';
-import { notFound } from '../utils/errors.js';
+import { approvalStates, inState, remindersFor } from '../services/approvals.js';
+import { decideClosure, historyEntry, isMandatory, reviewState, submitClosure, type FindingDoc } from '../services/closures.js';
+import { assignFinding } from '../services/tasks.js';
+import { isUnshared, logName, visible, visibleRepos } from '../services/visibility.js';
+import { conflict, notFound } from '../utils/errors.js';
 import { contains } from '../utils/search.js';
 import { objectId, pagination, parse } from '../utils/validate.js';
 
 export const findings = Router();
 findings.use(requireAuth);
-
-export const presentFinding = (f: InferSchemaType<typeof Finding.schema> & { _id: Types.ObjectId }, repo = '') => ({
-  id: String(f._id), repo, scanner: f.scanner, ruleId: f.ruleId, title: f.title, description: f.description, severity: f.severity,
-  cve: f.cve ?? null, cwe: f.cwe ?? null, file: f.file, line: f.line ?? null, branch: f.branch, status: f.status,
-  falsePositiveReason: f.falsePositiveReason ?? null, detectedAt: f.createdAt,
-  remediation: { status: f.remediation?.status, effort: f.remediation?.effort, suggestedFix: f.remediation?.suggestedFix, steps: f.remediation?.steps },
+/** Findings of a repository that somebody keeps to themselves do not exist for others, whatever they ask. */
+findings.param('id', async (req, _res, next, id) => {
+  const { hidden } = req.auth!;
+  if (hidden.length && (await Finding.exists({ _id: parse(objectId, id), repository: { $in: hidden } }))) throw notFound('Finding');
+  next();
 });
 
-const remediationStatus = z.enum(['unresolved', 'in-progress', 'resolved']);
+export const presentFinding = (f: FindingDoc, repo = '') => ({
+  id: String(f._id), repo, scanner: f.scanner, ruleId: f.ruleId, title: f.title, description: f.description, severity: f.severity,
+  cve: f.cve ?? null, cwe: f.cwe ?? null, file: f.file, line: f.line ?? null, branch: f.branch, status: f.status,
+  falsePositiveReason: f.falsePositiveReason ?? null, detectedAt: f.createdAt, mandatory: isMandatory(f),
+  remediation: {
+    status: f.remediation?.status, effort: f.remediation?.effort, suggestedFix: f.remediation?.suggestedFix, steps: f.remediation?.steps,
+    closure: f.remediation?.closure ? { kind: f.remediation.closure.kind, description: f.remediation.closure.description, commit: f.remediation.closure.commit, details: f.remediation.closure.details, submittedBy: f.remediation.closure.submittedByName, submittedAt: f.remediation.closure.submittedAt } : null,
+    task: f.remediation?.task ? { assignee: f.remediation.task.assigneeName, note: f.remediation.task.note, dueOn: f.remediation.task.dueOn ?? null, assignedBy: f.remediation.task.assignedBy, assignedAt: f.remediation.task.assignedAt } : null,
+    history: (f.remediation?.history ?? []).map((h) => ({ at: h.at, actor: h.actor, action: h.action, comment: h.comment, commit: h.commit ?? null })),
+  },
+});
+/** The finding as the signed-in person sees it, including whether they may review it. */
+const present = async (f: FindingDoc, req: Request, repo?: string) => ({
+  ...presentFinding(f, repo ?? (await Repository.findById(f.repository).lean())?.name), review: await reviewState(f, req.auth!),
+  reminders: f.remediation?.history?.length ? await remindersFor({ finding: f._id }) : [],
+});
+
+const remediationStatus = z.enum(remediationStatuses);
 
 findings.get('/', async (req, res) => {
   const f = parse(pagination.extend({
@@ -27,21 +46,27 @@ findings.get('/', async (req, res) => {
     severity: z.enum(severities).optional(),
     status: z.enum(['open', 'resolved', 'ignored']).optional(),
     remediation: remediationStatus.or(z.literal('any')).optional(),
+    approval: z.enum(approvalStates).optional(),
+    assigned: z.enum(['me', 'nobody']).optional(),
     repository: objectId.optional(),
+    finding: objectId.optional(),
   }), req.query);
-  const { workspace } = req.auth!;
-  const repos = await Repository.find({ workspace }).select('name').sort({ name: 1 }).lean();
+  const repos = await Repository.find(visibleRepos(req.auth!)).select('name').sort({ name: 1 }).lean();
   const names = new Map(repos.map((r) => [String(r._id), r.name]));
   const text = contains(f.q);
   const base = {
-    workspace,
+    ...visible(req.auth!),
     ...(f.repository && { repository: f.repository }),
     ...(f.status && { status: f.status }),
-    ...(f.remediation && { status: { $ne: 'ignored' as const } }),
+    ...(f.finding && { _id: f.finding }),
+    ...(f.assigned && { 'remediation.task.assignee': f.assigned === 'me' ? req.auth!.user : null }),
+    // Ignored findings are only listed if ignoring them needs, or had, an approval.
+    ...(f.remediation && { $nor: [{ status: 'ignored' as const, severity: { $nin: mandatorySeverities }, 'remediation.status': { $nin: ['pending-approval' as const, 'approved' as const] } }] }),
     ...(f.q && { $or: [{ title: text }, { cve: text }, { cwe: text }, { file: text }, { repository: { $in: repos.filter((r) => text.test(r.name)).map((r) => r._id) } }] }),
   };
-  const where = { ...base, ...(f.severity && { severity: f.severity }), ...(f.remediation && f.remediation !== 'any' && { 'remediation.status': f.remediation }) };
-  const [items, total, bySeverity, byRemediation] = await Promise.all([
+  const waiting = (state: (typeof approvalStates)[number]) => ({ 'remediation.status': 'pending-approval' as const, ...inState('remediation.closure.deadline', state) });
+  const where = { ...base, ...(f.severity && { severity: f.severity }), ...(f.remediation && f.remediation !== 'any' && { 'remediation.status': f.remediation }), ...(f.approval && waiting(f.approval)) };
+  const [items, total, bySeverity, byRemediation, byApproval] = await Promise.all([
     Finding.aggregate([
       { $match: Finding.find(where).cast(Finding) as object },
       { $addFields: { rank: { $indexOfArray: [[...severities], '$severity'] } } },
@@ -50,11 +75,13 @@ findings.get('/', async (req, res) => {
     Finding.countDocuments(where),
     Promise.all(severities.map((severity) => Finding.countDocuments({ ...base, severity }))),
     Promise.all(remediationStatus.options.map((s) => Finding.countDocuments({ ...base, 'remediation.status': s }))),
+    Promise.all(approvalStates.map((s) => Finding.countDocuments({ ...base, ...waiting(s) }))),
   ]);
   res.json({
-    items: items.map((i) => presentFinding(i, names.get(String(i.repository)))), total,
+    items: await Promise.all(items.map((i) => present(i, req, names.get(String(i.repository))))), total,
     severityCounts: Object.fromEntries(severities.map((s, i) => [s, bySeverity[i]])),
     remediationCounts: Object.fromEntries(remediationStatus.options.map((s, i) => [s, byRemediation[i]])),
+    approvalCounts: Object.fromEntries(approvalStates.map((s, i) => [s, byApproval[i]])),
     repositories: repos.map((r) => ({ id: String(r._id), name: r.name })),
   });
 });
@@ -64,23 +91,59 @@ findings.patch('/:id', requireRole('Developer'), async (req, res) => {
   const body = parse(z.union([
     z.object({ status: z.enum(['open', 'resolved']) }),
     z.object({ status: z.literal('ignored'), reason: z.string().trim().min(3, 'Say briefly why this can be ignored').max(1000) }),
-    z.object({ remediation: remediationStatus }),
+    z.object({ remediation: z.enum(['unresolved', 'in-progress', 'resolved']) }),
   ]), req.body);
-  // The two pages describe the same finding, so both statuses always move together.
-  const change = 'remediation' in body
-    ? { status: body.remediation === 'resolved' ? 'resolved' : 'open', remediation: body.remediation }
-    : { status: body.status, remediation: body.status === 'resolved' ? 'resolved' : 'unresolved' };
   const { workspace, user } = req.auth!;
-  const finding = await Finding.findOneAndUpdate({ _id: id, workspace }, {
+  const before = await Finding.findOne({ _id: id, workspace }).lean();
+  if (!before) throw notFound('Finding');
+  const target = 'remediation' in body ? body.remediation : body.status === 'open' ? 'unresolved' : body.status;
+  const closing = target === 'resolved' || target === 'ignored';
+  if (closing && isMandatory(before)) throw conflict('Critical and high findings are closed with evidence that a senior approver accepts. Submit it in the Remediation Center.');
+  // Gone from the code but not approved yet: starting work on the evidence does not bring the problem back.
+  const status = closing ? target : isMandatory(before) && before.status === 'resolved' ? 'resolved' : 'open';
+  const state = before.remediation?.status;
+  const actorName = (await User.findById(user).select('name').lean())?.name ?? 'Unknown';
+  const finding = await Finding.findOneAndUpdate({ _id: id, workspace, 'remediation.status': state, status: before.status }, {
     $set: {
-      status: change.status, 'remediation.status': change.remediation,
-      ...(change.status === 'resolved' && { resolvedAt: new Date() }), ...('reason' in body && { falsePositiveReason: body.reason }),
+      status, 'remediation.status': target === 'ignored' ? 'unresolved' : target,
+      ...(target === 'resolved' && { resolvedAt: new Date() }), ...('reason' in body && { falsePositiveReason: body.reason }),
     },
-    $unset: { ...(change.status !== 'resolved' && { resolvedAt: 1 }), ...(!('reason' in body) && { falsePositiveReason: 1 }) },
+    $unset: { ...(status !== 'resolved' && { resolvedAt: 1 }), ...(!('reason' in body) && { falsePositiveReason: 1 }) },
+    ...((state === 'pending-approval' || state === 'approved') && { $push: { 'remediation.history': historyEntry({ actor: actorName, action: state === 'approved' ? 'reopened' : 'withdrawn' }) } }),
   }, { returnDocument: 'after' }).lean();
-  if (!finding) throw notFound('Finding');
+  if (!finding) throw conflict('This finding has just changed. Please try again.');
   const repo = await Repository.findById(finding.repository).lean();
-  const verb = 'remediation' in body && body.remediation === 'in-progress' ? 'started fixing' : { open: 'reopened', resolved: 'resolved', ignored: 'ignored' }[change.status as 'open'];
-  await logActivity(workspace, user, { type: 'vulnerability', action: `${verb} a finding in ${repo?.name}:`, target: finding.title.slice(0, 280) });
-  res.json(presentFinding(finding, repo?.name));
+  const verb = { 'in-progress': 'started fixing', unresolved: 'reopened', resolved: 'resolved', ignored: 'ignored' }[target];
+  await logActivity(workspace, user, { type: 'vulnerability', ...(repo && isUnshared(repo) ? { action: `${verb} a finding in`, target: logName(repo) } : { action: `${verb} a finding in ${repo?.name}:`, target: finding.title.slice(0, 280) }) });
+  res.json(await present(finding, req, repo?.name));
+});
+
+const params = z.object({ id: objectId });
+
+/** Makes one member responsible for the fix, or nobody. */
+findings.put('/:id/task', requireRole('Developer'), async (req, res) => {
+  const body = parse(z.object({
+    member: objectId.nullable(), note: z.string().trim().max(2000).default(''),
+    dueOn: z.iso.date().refine((d) => d >= new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), 'The due date is in the past').nullable().default(null),
+  }), req.body);
+  res.json(await present(await assignFinding(parse(params, req.params).id, body, req.auth!), req));
+});
+
+/** Sends the evidence for a fix, or for a false positive, to the N+2 approvers. */
+findings.post('/:id/closure', requireRole('Developer'), async (req, res) => {
+  const evidence = parse(z.object({
+    kind: z.enum(['fixed', 'false-positive']).default('fixed'),
+    description: z.string().trim().min(10, 'Describe the fix in at least 10 characters').max(2000),
+    commit: z.string().trim().toLowerCase().regex(/^[0-9a-f]{7,40}$/, 'Enter a commit id of 7 to 40 characters').optional(),
+    details: z.string().trim().max(5000).default(''),
+  }), req.body);
+  res.status(201).json(await present(await submitClosure(parse(params, req.params).id, evidence, req.auth!), req));
+});
+
+/** Who may decide depends on the submitter's reporting line, so the service checks it. */
+findings.post('/:id/closure/decision', requireRole('Developer'), async (req, res) => {
+  const body = parse(z.object({
+    approve: z.boolean(), comment: z.string().trim().max(2000).default(''), submittedAt: z.coerce.date(),
+  }).refine((b) => b.approve || b.comment.length >= 3, { path: ['comment'], message: 'Say what has to be corrected' }), req.body);
+  res.json(await present(await decideClosure(parse(params, req.params).id, body, req.auth!), req));
 });
