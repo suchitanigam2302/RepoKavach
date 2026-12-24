@@ -1,11 +1,16 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { noticeOutage } from './connection';
 
 /** The access token lives only in memory. The browser keeps the refresh cookie, which scripts cannot read. */
 let accessToken: string | null = null;
 let onSignedOut: () => void = () => {};
+let onForbidden: () => void = () => {};
 
 export const setAccessToken = (token: string | null) => { accessToken = token; };
 export const setSignedOutHandler = (handler: () => void) => { onSignedOut = handler; };
+
+/** Called when the server refuses a request, because the role may have changed since the page was opened. */
+export const setForbiddenHandler = (handler: () => void) => { onForbidden = handler; };
 
 export const api = axios.create({ baseURL: '/api/v1', timeout: 30_000 });
 
@@ -28,6 +33,8 @@ export function refreshAccessToken(): Promise<string> {
 const isUnauthorized = (error: unknown) => error instanceof AxiosError && error.response?.status === 401;
 
 api.interceptors.response.use(undefined, async (error: AxiosError) => {
+  noticeOutage(error);
+  if (error.response?.status === 403 && accessToken) onForbidden();
   const request = error.config as (InternalAxiosRequestConfig & { retried?: boolean }) | undefined;
   if (!isUnauthorized(error) || !request || request.retried || request.url?.startsWith('/auth/')) throw error;
   request.retried = true;
@@ -35,6 +42,7 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
     await refreshAccessToken();
   } catch (refreshError) {
     if (isUnauthorized(refreshError)) onSignedOut(); // a network failure should not sign anyone out
+    noticeOutage(refreshError);
     throw error;
   }
   return api(request);

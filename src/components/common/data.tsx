@@ -1,11 +1,18 @@
 import type { ReactNode } from 'react';
 import { CloudOff } from 'lucide-react';
+import { useConnection } from '@/lib/connection';
 import type { ApiState } from '@/lib/useApi';
 import { EmptyState, SkeletonRows } from './ui';
 
-/** Shows placeholders while loading, a retry button on failure, and the content once there is data. */
+/** Shows placeholders while loading, a retry button on failure, and the content once there is data. Says so when a later refresh fails. */
 export function Loadable<T>({ state, children }: { state: ApiState<T>; children: (data: T) => ReactNode }) {
-  if (state.data) return <>{children(state.data)}</>;
+  const outage = useConnection().state !== 'connected'; // the banner on top says it already
+  if (state.data) return (
+    <>
+      {state.error && !outage && <p role="alert" className="px-1 py-2 text-sm text-red-400">Could not refresh: {state.error} What you see may be out of date.</p>}
+      {children(state.data)}
+    </>
+  );
   return (
     <div className="glass-panel overflow-hidden">
       {state.error ? (

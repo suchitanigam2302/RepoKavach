@@ -1,6 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AxiosError } from 'axios';
-import { api, refreshAccessToken, setAccessToken, setSignedOutHandler } from '@/lib/api';
+import { api, refreshAccessToken, setAccessToken, setForbiddenHandler, setSignedOutHandler } from '@/lib/api';
+import { noticeOutage, useRecoveries } from '@/lib/connection';
+import { applyTheme } from '@/lib/theme';
 import type { TeamMember } from '@/data/types';
 
 export interface Account {
@@ -17,7 +19,7 @@ export interface Account {
     density: 'comfortable' | 'compact';
     timezone: 'Local' | 'UTC' | 'CET' | 'EST';
     sessionAlerts: boolean;
-    notify: { critical: boolean; digest: boolean; pipeline: boolean; weekly: boolean };
+    notify: { critical: boolean; digest: boolean; pipeline: boolean; weekly: boolean; approvals?: boolean };
   };
 }
 
@@ -29,6 +31,8 @@ interface AuthContextValue {
   signIn: (result: SignInResult) => void;
   signOut: () => Promise<void>;
   setUser: (user: Account) => void;
+  /** Reads the account again, for example after a role change. */
+  refreshUser: () => Promise<void>;
   retry: () => void;
 }
 
@@ -40,6 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clear = useCallback(() => { setAccessToken(null); setUser(null); }, []);
 
+  const refreshUser = useCallback(async () => {
+    const { data } = await api.get<Account>('/me');
+    setUser((current) => current && (current.role === data.role ? current : data));
+  }, []);
+
   /** Picks up an existing session after a page reload. */
   const resume = useCallback(async () => {
     setState('loading');
@@ -49,23 +58,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState('ready');
     } catch (error) {
       clear();
+      noticeOutage(error, true);
       setState(error instanceof AxiosError && error.response?.status === 401 ? 'ready' : 'offline');
     }
   }, [clear]);
 
   useEffect(() => {
     setSignedOutHandler(clear);
+    setForbiddenHandler(() => { refreshUser().catch(() => {}); }); // the refusal itself is already shown
     void resume();
-  }, [clear, resume]);
+  }, [clear, resume, refreshUser]);
+
+  // Opened during an outage: go on as soon as it ends.
+  const recoveries = useRecoveries();
+  const tried = useRef(recoveries);
+  useEffect(() => {
+    if (recoveries === tried.current) return;
+    tried.current = recoveries;
+    if (state === 'offline') void resume();
+  }, [recoveries, state, resume]);
+
+  const theme = user?.preferences.theme;
+  useEffect(() => { if (theme) applyTheme(theme); }, [theme]);
 
   const value = useMemo<AuthContextValue>(() => ({
     status: state === 'ready' ? (user ? 'signedIn' : 'signedOut') : state,
     user,
     setUser,
+    refreshUser,
     retry: () => void resume(),
     signIn: (result) => { setAccessToken(result.accessToken); setUser(result.user); setState('ready'); },
     signOut: async () => { await api.post('/auth/logout'); clear(); },
-  }), [state, user, resume, clear]);
+  }), [state, user, resume, clear, refreshUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from './api';
+import { useRecoveries } from './connection';
 
 export interface ApiState<T> { data: T | null; error: string; loading: boolean; reload: () => Promise<void> }
 
-/** Loads data for a page. Keeps showing the previous data while new data arrives. */
+/** Loads data for a page, and again when an outage ends. Keeps showing the previous data while new data arrives. */
 export function useApi<T>(url: string | null, pollMs?: (data: T) => number | null): ApiState<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(url !== null);
   const latest = useRef(0);
+  const recoveries = useRecoveries();
   const poll = useRef(pollMs);
   useEffect(() => { poll.current = pollMs; });
 
@@ -31,7 +33,7 @@ export function useApi<T>(url: string | null, pollMs?: (data: T) => number | nul
   useEffect(() => {
     void reload();
     return () => { latest.current++; };
-  }, [reload]);
+  }, [reload, recoveries]);
 
   useEffect(() => {
     if (loading || !data) return;
