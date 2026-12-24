@@ -1,3 +1,6 @@
+/** A colour that changes with the theme. The values are in src/index.css. */
+const themed = (name) => `rgb(var(--${name}) / <alpha-value>)`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
@@ -9,13 +12,23 @@ export default {
       },
       colors: {
         surface: {
-          950: '#05070E',
-          900: '#0A0F1C',
-          850: '#0D1324',
-          800: '#111830',
-          700: '#1A2340',
-          600: '#232E52',
+          950: themed('surface-950'),
+          900: themed('surface-900'),
+          850: themed('surface-850'),
+          800: themed('surface-800'),
+          700: themed('surface-700'),
+          600: themed('surface-600'),
         },
+        white: themed('white'), // strongest text and faint overlays: dark in the light theme
+        pure: '#FFFFFF', // always white, for text on solid colours
+        slate: { 200: themed('slate-200'), 300: themed('slate-300'), 400: themed('slate-400'), 600: themed('slate-600') },
+        red: { 300: themed('red-300'), 400: themed('red-400') },
+        orange: { 400: themed('orange-400') },
+        yellow: { 400: themed('yellow-400') },
+        emerald: { 300: themed('emerald-300'), 400: themed('emerald-400') },
+        blue: { 300: themed('blue-300'), 400: themed('blue-400') },
+        cyan: { 400: themed('cyan-400') },
+        violet: { 300: themed('violet-300'), 400: themed('violet-400') },
         accent: {
           DEFAULT: '#3B82F6',
           soft: '#60A5FA',
@@ -30,7 +43,7 @@ export default {
         },
       },
       boxShadow: {
-        glass: '0 8px 32px rgba(0, 0, 0, 0.35)',
+        glass: 'var(--shadow-glass)',
         'glow-blue': '0 0 24px rgba(59, 130, 246, 0.25)',
         'glow-green': '0 0 24px rgba(52, 211, 153, 0.2)',
         'glow-red': '0 0 24px rgba(248, 113, 113, 0.2)',

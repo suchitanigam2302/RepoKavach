@@ -158,7 +158,7 @@ export default function ScanHistory() {
                 ['Repository', detail.repo],
                 ['Branch', detail.branch],
                 ['Duration', duration(detail.startedAt, detail.finishedAt)],
-                ['Trigger', detail.trigger],
+                ['Trigger', detail.trigger.replace('_', ' ')],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-lg bg-white/[0.03] border border-white/[0.05] px-3 py-2.5">
                   <p className="text-[10px] uppercase tracking-wider text-slate-500">{k}</p>

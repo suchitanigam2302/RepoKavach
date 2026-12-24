@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 
-export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+export function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`relative w-10 h-[22px] rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-40 ${
@@ -14,7 +15,7 @@ export function Toggle({ checked, onChange, disabled }: { checked: boolean; onCh
       }`}
     >
       <span
-        className={`absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white transition-transform duration-200 ${
+        className={`absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-pure transition-transform duration-200 ${
           checked ? 'translate-x-[18px]' : ''
         }`}
       />
@@ -23,16 +24,18 @@ export function Toggle({ checked, onChange, disabled }: { checked: boolean; onCh
 }
 
 export function Select({
-  value, onChange, options, className = '', disabled,
+  value, onChange, options, className = '', disabled, label,
 }: {
   value: string;
   onChange: (v: string) => void;
   options: { value: string; label: string }[];
   className?: string;
   disabled?: boolean;
+  label?: string;
 }) {
   return (
     <select
+      aria-label={label}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}

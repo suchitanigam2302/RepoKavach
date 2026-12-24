@@ -5,6 +5,57 @@
 @tailwind utilities;
 
 @layer base {
+  /* Colours that differ between themes, as "red green blue". src/lib/theme.ts sets data-theme. */
+  :root {
+    --white: 255 255 255;
+    --surface-950: 5 7 14;
+    --surface-900: 10 15 28;
+    --surface-850: 13 19 36;
+    --surface-800: 17 24 48;
+    --surface-700: 26 35 64;
+    --surface-600: 35 46 82;
+    --slate-200: 226 232 240;
+    --slate-300: 203 213 225;
+    --slate-400: 148 163 184;
+    --slate-600: 71 85 105;
+    --red-300: 252 165 165;
+    --red-400: 248 113 113;
+    --orange-400: 251 146 60;
+    --yellow-400: 250 204 21;
+    --emerald-300: 110 231 183;
+    --emerald-400: 52 211 153;
+    --blue-300: 147 197 253;
+    --blue-400: 96 165 250;
+    --cyan-400: 34 211 238;
+    --violet-300: 196 181 253;
+    --violet-400: 167 139 250;
+    --shadow-glass: 0 8px 32px rgba(0, 0, 0, 0.35);
+  }
+  :root[data-theme='light'] {
+    --white: 15 23 42;
+    --surface-950: 241 245 249;
+    --surface-900: 255 255 255;
+    --surface-850: 255 255 255;
+    --surface-800: 248 250 252;
+    --surface-700: 226 232 240;
+    --surface-600: 203 213 225;
+    --slate-200: 30 41 59;
+    --slate-300: 51 65 85;
+    --slate-400: 71 85 105;
+    --slate-600: 100 116 139;
+    --red-300: 185 28 28;
+    --red-400: 220 38 38;
+    --orange-400: 194 65 12;
+    --yellow-400: 161 98 7;
+    --emerald-300: 6 95 70;
+    --emerald-400: 4 120 87;
+    --blue-300: 29 78 216;
+    --blue-400: 37 99 235;
+    --cyan-400: 14 116 144;
+    --violet-300: 109 40 217;
+    --violet-400: 124 58 237;
+    --shadow-glass: 0 4px 20px rgba(15, 23, 42, 0.08);
+  }
   html {
     scroll-behavior: smooth;
   }
@@ -34,7 +85,7 @@
     @apply transition-all duration-200 hover:border-white/[0.12] hover:bg-surface-900/80;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 text-white text-sm font-semibold
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 text-pure text-sm font-semibold
       hover:from-blue-500 hover:to-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50
       disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 shadow-glow-blue;
   }
@@ -44,7 +95,7 @@
       disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200;
   }
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-red-600/90 border border-red-500/30 text-white text-sm font-medium
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-red-600/90 border border-red-500/30 text-pure text-sm font-medium
       hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500/50 disabled:opacity-50 transition-all duration-200;
   }
   .input-field {

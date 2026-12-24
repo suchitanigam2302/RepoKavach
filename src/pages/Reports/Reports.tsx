@@ -104,10 +104,10 @@ export default function Reports() {
               <EmptyState icon={FolderGit2} title="No scanned repositories" description="Repository scores appear here after a scan." />
             ) : <ResponsiveContainer width="100%" height="100%">
               <BarChart data={repoStats} margin={{ top: 0, right: 0, left: -25, bottom: 0 }}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <CartesianGrid stroke="rgb(var(--white) / 0.05)" vertical={false} />
                 <XAxis dataKey="name" tick={{ fill: '#64748B', fontSize: 10 }} axisLine={false} tickLine={false} interval={0} angle={-16} dy={8} height={44} />
                 <YAxis tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
+                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgb(var(--white) / 0.03)' }} />
                 <Bar dataKey="score" name="Security score" fill="#3B82F6" radius={[4, 4, 0, 0]} maxBarSize={38} />
                 <Bar dataKey="findings" name="Open findings" fill="#F87171" radius={[4, 4, 0, 0]} maxBarSize={38} />
               </BarChart>
@@ -212,9 +212,9 @@ export default function Reports() {
 }
 
 const tooltipStyle = {
-  background: 'rgba(13, 19, 36, 0.95)',
-  border: '1px solid rgba(255,255,255,0.08)',
+  background: 'rgb(var(--surface-850) / 0.95)',
+  border: '1px solid rgb(var(--white) / 0.08)',
   borderRadius: '8px',
   fontSize: '12px',
-  color: '#E2E8F0',
+  color: 'rgb(var(--slate-200))',
 };

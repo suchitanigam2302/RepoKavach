@@ -46,7 +46,7 @@ export default function ScanDetails() {
       <PageHeader
         breadcrumb={['Dashboard', 'Scan History', scan.id]}
         title={`Scan ${scan.id}`}
-        subtitle={`Security scan of ${scan.repo}@${scan.branch}, ${scan.trigger === 'manual' ? 'started by hand' : `started by ${scan.trigger}`}.`}
+        subtitle={`Security scan of ${scan.repo}@${scan.branch}, ${scan.trigger === 'manual' ? 'started by hand' : `started by a ${scan.trigger.replace('_', ' ')}`}.`}
         actions={
           <>
             {active && canEdit && <button className="btn-danger" onClick={cancel} disabled={busy}><XCircle className="w-4 h-4" /> Cancel scan</button>}
@@ -101,7 +101,7 @@ export default function ScanDetails() {
             <GitBranch className="w-3.5 h-3.5 shrink-0" />
             <span className="font-mono">{scan.branch}</span>
             <span className="text-slate-600">·</span>
-            <span>{scan.trigger} trigger</span>
+            <span>{scan.trigger.replace('_', ' ')} trigger</span>
           </div>
         </div>
 
