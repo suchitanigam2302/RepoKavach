@@ -51,7 +51,7 @@ describe('scanning', () => {
   beforeEach(async () => {
     toolDir = await mkdtemp(path.join(os.tmpdir(), 'osec-test-'));
     vi.mocked(tools.cloneRepo).mockResolvedValue('c'.repeat(40));
-    for (const t of ['semgrep', 'bandit', 'gitleaks', 'trivyDependencies', 'trivyConfig'] as const) vi.mocked(tools[t]).mockImplementation(found());
+    for (const t of ['semgrep', 'bandit', 'gitleaks', 'trivyDependencies', 'trivyConfig', 'trivyImage'] as const) vi.mocked(tools[t]).mockImplementation(found());
   });
 
   async function scan(user: Account, modules = ['sast', 'secrets', 'sca'], branch = 'main') {
@@ -78,6 +78,19 @@ describe('scanning', () => {
     expect((await user.get('/findings?status=open')).body.total).toBe(1);
   });
 
+  it('gives no result when the database goes away, so that the scan can run again', async () => {
+    const user = await account();
+    const lost = Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:27017'), { name: 'MongoNetworkError' });
+    vi.mocked(tools.semgrep).mockRejectedValueOnce(lost);
+    await expect(scan(user)).rejects.toBe(lost);
+    const doc = (await Scan.findOne({}).sort({ _id: -1 }))!;
+    expect([doc.status, doc.error ?? null]).toEqual(['running', null]);
+    expect(await readdir(path.join(toolDir, 'work'))).toEqual([]);
+    vi.mocked(tools.semgrep).mockImplementation(found());
+    await runScan(doc._id, toolDir, new AbortController().signal); // what the worker does after the lock expires
+    expect((await Scan.findById(doc._id))!.status).toBe('passed');
+  });
+
   it('fails on critical findings, notifies and emails', async () => {
     const user = await account();
     vi.mocked(tools.gitleaks).mockImplementation(found(raw({ scanner: 'gitleaks', severity: 'critical' })));
@@ -96,7 +109,7 @@ describe('scanning', () => {
 
   it('tracks a finding across scans: same issue once, ignored stays ignored, resolved reopens, gone closes', async () => {
     const user = await account();
-    vi.mocked(tools.semgrep).mockImplementation(found(raw({ severity: 'critical' })));
+    vi.mocked(tools.semgrep).mockImplementation(found(raw({ severity: 'medium' }))); // higher ones need approval, see closures.test.ts
     await scan(user);
     await scan(user);
     const { items, total } = (await user.get('/findings')).body;
@@ -184,7 +197,7 @@ describe('scanning', () => {
     await b.del(`/notifications/${note}`);
     expect(await Notification.exists({ _id: note })).not.toBeNull();
     for (const p of ['/repositories', '/notifications', '/reports']) expect((await b.get(p)).body).toEqual([]);
-    for (const p of ['/scans', '/findings', '/activity', `/findings?repository=${repo}`]) expect((await b.get(p)).body.total).toBe(0);
+    for (const p of ['/scans', '/findings', '/activity?type=scan', '/activity?type=repository', `/findings?repository=${repo}`]) expect((await b.get(p)).body.total).toBe(0);
   });
 
   it('removes a repository together with its scans and findings', async () => {

@@ -9,12 +9,15 @@ import { severityMeta, statusMeta } from '@/data/status';
 import type { Finding, Page, RepoDetails, Scan } from '@/data/types';
 import { duration, formatDate, location, scoreColor } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
+import { AutomaticPipelines } from './AutomaticPipelines';
+import { ContainerImage } from './ContainerImage';
+import { GithubAccess } from './GithubAccess';
 
 export default function RepositoryDetails() {
   const { repoId } = useParams<{ repoId: string }>();
   const { timezone } = useAccount().preferences;
   const canEdit = useCanEdit();
-  const { data: repo, error } = useApi<RepoDetails>(`/repositories/${repoId}`, (d) => (d.status === 'running' || d.status === 'queued' ? 5000 : null));
+  const { data: repo, error, reload } = useApi<RepoDetails>(`/repositories/${repoId}`, (d) => (d.status === 'running' || d.status === 'queued' ? 5000 : null));
   const refresh = () => (repo?.status === 'running' || repo?.status === 'queued' ? 5000 : null);
   const repoScans = useApi<Page<Scan>>(`/scans?repository=${repoId}&limit=5`, refresh).data?.items ?? [];
   const repoVulns = useApi<Page<Finding>>(`/findings?repository=${repoId}&status=open&limit=5`, refresh).data?.items ?? [];
@@ -92,6 +95,10 @@ export default function RepositoryDetails() {
           <div className="mt-1"><StatusBadge meta={statusMeta[repo.status]} /></div>
         </div>
       </div>
+      <GithubAccess repo={repo} reload={reload} />
+
+      <AutomaticPipelines repo={repo} reload={reload} />
+      <ContainerImage repo={repo} reload={reload} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-6">
         <div className="glass-panel overflow-hidden">

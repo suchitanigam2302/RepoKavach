@@ -2,12 +2,18 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Types } from 'mongoose';
+import { databaseGone } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { Finding, Policy, Repository, Scan } from '../models/index.js';
+import { mandatorySeverities } from '../models/shared.js';
 import { finalize, type RawFinding } from '../scanners/normalize.js';
-import { bandit, cloneRepo, gitleaks, semgrep, trivyConfig, trivyDependencies, type ToolResult, type Workspace } from '../scanners/tools.js';
+import { bandit, cloneRepo, gitleaks, semgrep, trivyConfig, trivyDependencies, trivyImage, type ToolResult, type Workspace } from '../scanners/tools.js';
+import { requireDocker } from '../services/docker.js';
 import { fetchRepo } from '../services/github.js';
+import { newTokenFor } from '../services/githubAccess.js';
+import { dropToken } from '../services/githubApp.js';
+import { historyEntry } from '../services/closures.js';
 import { announceScan } from '../services/notify.js';
 import { ensureDefaultPolicies, evaluatePolicy } from '../services/policies.js';
 import type { stageKeys } from '../services/scans.js';
@@ -43,6 +49,7 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
       await setStage(key, { status: 'success', finishedAt: new Date(), detail, log: log.replaceAll(root, '').slice(-50_000) });
       return value;
     } catch (err) {
+      if (databaseGone(err)) throw err;
       const message = (err as Error).message.replaceAll(root, '').slice(0, 1000);
       await setStage(key, { status: 'failed', finishedAt: new Date(), detail: message });
       throw new Error(message);
@@ -57,7 +64,7 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
           for (const [name, tool] of tools) {
             const result = await tool(ws);
             found.push(...result.findings);
-            parts.push(`${name}: ${result.findings.length} findings`);
+            parts.push(`${name}: ${result.findings.length} findings${result.note ? ` (${result.note})` : ''}`);
             log += `== ${name}\n${result.log}\n`;
           }
           return { detail: parts.join(', '), log, value: found };
@@ -65,27 +72,36 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
       : setStage(key, { status: 'skipped', detail: 'Not selected for this scan.' }).then(() => [] as RawFinding[]);
 
   try {
-    await stage('validate', async () => {
-      const info = await fetchRepo(repository.owner, repository.name);
-      if (info.sizeKb > MAX_REPO_KB) throw new Error('This repository is larger than the 500 MB limit.');
-      const commit = await cloneRepo(ws, info.owner, info.name, scan.branch);
-      await Scan.updateOne({ _id: scanId }, { commit });
-      return { detail: `Downloaded ${info.owner}/${info.name}@${scan.branch} (commit ${commit.slice(0, 7)}).`, value: null };
+    const commit = await stage('validate', async () => {
+      const token = await newTokenFor(repository); // for this repository and this download only
+      try {
+        const info = await fetchRepo(repository.owner, repository.name, token);
+        if (token && info.githubId !== repository.githubId) throw new Error('Another repository has this name on GitHub now. Add it again.');
+        if (info.sizeKb > MAX_REPO_KB) throw new Error('This repository is larger than the 500 MB limit.');
+        const commit = await cloneRepo({ ...ws, token }, info.owner, info.name, scan.branch, scan.commit);
+        await Scan.updateOne({ _id: scanId }, { commit });
+        return { detail: `Downloaded ${info.owner}/${info.name}@${scan.branch} (commit ${commit.slice(0, 7)}).`, value: commit };
+      } finally { if (token) await dropToken(token); }
     });
 
     const on = (m: (typeof scan.modules)[number]) => scan.modules.includes(m);
+    const image = async (w: Workspace) => {
+      if (!repository.image) throw new Error('No Docker image is linked to this repository any more.');
+      await requireDocker(scan.workspace);
+      return trivyImage(w, repository.image, commit);
+    };
     // One after another: running all scanners at once needs too much memory for a small machine.
     const raw = [
       ...(await scanners('source', on('sast'), [['Semgrep', semgrep], ['Bandit', bandit]])),
       ...(await scanners('secrets', on('secrets'), [['Gitleaks', gitleaks]])),
       ...(await scanners('dependencies', on('sca'), [['Trivy', trivyDependencies]])),
-      ...(await scanners('container', on('iac'), [['Trivy', trivyConfig]])),
+      ...(await scanners('container', on('iac') || on('image'), [...(on('iac') ? [['Trivy', trivyConfig] as [string, typeof trivyConfig]] : []), ...(on('image') ? [['Image', image] as [string, typeof image]] : [])])),
     ];
 
     const active = await stage('aggregate', async () => {
       const found = finalize(raw, lineReader(ws.repo));
       if (found.length > MAX_FINDINGS) throw new Error(`More than ${MAX_FINDINGS} findings. Narrow the scan to fewer modules.`);
-      const saved = await saveFindings(scan, found);
+      const saved = await saveFindings(scan, found, repository.defaultBranch);
       return { detail: `${found.length} unique findings, ${saved.added} new, ${saved.resolved} no longer present.`, value: saved.active };
     });
 
@@ -106,8 +122,11 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
     const done = await Scan.findOneAndUpdate({ _id: scanId, status: 'running' }, { $set: { status, score, severityCounts: counts, policyResults: results, finishedAt: now } });
     if (!done) return;
     await setStage('result', { status: status === 'failed' ? 'failed' : 'success', startedAt: now, finishedAt: now, detail: text });
-    await Repository.updateOne({ _id: repository._id }, { lastScanAt: now, score });
+    // Automatic scans of other branches say nothing about the main code.
+    const isMainScore = scan.trigger === 'manual' || scan.branch === repository.defaultBranch;
+    await Repository.updateOne({ _id: repository._id }, { lastScanAt: now, ...(isMainScore && { score }) });
   } catch (err) {
+    if (databaseGone(err)) throw err; // not a result: the job's lock expires and the worker starts the scan again
     logger.warn({ err, scan: String(scanId) }, 'Scan did not finish');
     await Scan.updateOne({ _id: scanId, status: 'running' }, { $set: { status: 'error', error: (err as Error).message, finishedAt: new Date() } });
     await setStage('result', { status: 'failed', detail: 'No verdict: the scan did not finish.' });
@@ -131,16 +150,21 @@ function lineReader(repo: string) {
   };
 }
 
-async function saveFindings(scan: { _id: Types.ObjectId; workspace: Types.ObjectId; repository: Types.ObjectId; branch: string; modules: string[] }, found: ReturnType<typeof finalize>) {
+async function saveFindings(scan: { _id: Types.ObjectId; workspace: Types.ObjectId; repository: Types.ObjectId; branch: string; modules: string[] }, found: ReturnType<typeof finalize>, defaultBranch: string) {
   const { repository, workspace, branch } = scan;
   const now = new Date();
-  const before = new Set(await Finding.distinct('fingerprint', { repository }));
+  const before = new Map((await Finding.find({ repository }).select('fingerprint branch status').lean()).map((f) => [f.fingerprint, f]));
+  // Still open on the default branch: it stays there, so fixing it on another branch does not close it.
+  const branchOf = (fingerprint: string) => {
+    const known = before.get(fingerprint);
+    return known?.branch === defaultBranch && known.status !== 'resolved' ? defaultBranch : branch;
+  };
   if (found.length) {
     await Finding.bulkWrite(found.map(({ identity: _identity, effort, suggestedFix, steps, ...f }) => ({
       updateOne: {
         filter: { repository, fingerprint: f.fingerprint },
         update: {
-          $set: { ...f, title: f.title.slice(0, 500), workspace, branch, lastScan: scan._id, 'remediation.effort': effort, 'remediation.suggestedFix': suggestedFix, 'remediation.steps': steps },
+          $set: { ...f, title: f.title.slice(0, 500), workspace, branch: branchOf(f.fingerprint), lastScan: scan._id, 'remediation.effort': effort, 'remediation.suggestedFix': suggestedFix, 'remediation.steps': steps },
           $setOnInsert: { firstScan: scan._id, status: 'open' as const, 'remediation.status': 'unresolved' as const },
         },
         upsert: true,
@@ -149,18 +173,22 @@ async function saveFindings(scan: { _id: Types.ObjectId; workspace: Types.Object
   }
   const fingerprints = found.map((f) => f.fingerprint);
   // Marked resolved, but still in the code: open it again.
-  await Finding.updateMany({ repository, fingerprint: { $in: fingerprints }, status: 'resolved' }, { $set: { status: 'open', 'remediation.status': 'unresolved' }, $unset: { resolvedAt: 1 } });
+  await Finding.updateMany({ repository, fingerprint: { $in: fingerprints }, status: 'resolved' }, {
+    $set: { status: 'open', 'remediation.status': 'unresolved', 'remediation.reopenedAt': now, 'remediation.closure': null }, $unset: { resolvedAt: 1 },
+    $push: { 'remediation.history': historyEntry({ actor: 'System', action: 'reopened', comment: 'A scan found this again.' }) },
+  });
   // Not seen any more by a scanner that ran on the same branch: fixed.
   const ran = [
     ...(scan.modules.includes('sast') ? [{ scanner: 'semgrep' as const }, { scanner: 'bandit' as const }] : []),
     ...(scan.modules.includes('secrets') ? [{ scanner: 'gitleaks' as const }] : []),
     ...(scan.modules.includes('sca') ? [{ scanner: 'trivy' as const, cve: { $exists: true } }] : []),
     ...(scan.modules.includes('iac') ? [{ scanner: 'trivy' as const, cve: { $exists: false } }] : []),
+    ...(scan.modules.includes('image') ? [{ scanner: 'trivy-image' as const }] : []),
   ];
-  const resolved = await Finding.updateMany(
-    { repository, branch, status: 'open', fingerprint: { $nin: fingerprints }, $or: ran },
-    { $set: { status: 'resolved', 'remediation.status': 'resolved', resolvedAt: now } },
-  );
+  const gone = { repository, branch, status: 'open' as const, fingerprint: { $nin: fingerprints }, $or: ran };
+  // Critical and high findings are gone from the code now, but still need approved evidence.
+  await Finding.updateMany({ ...gone, severity: { $nin: mandatorySeverities }, 'remediation.status': { $in: ['unresolved', 'in-progress', 'rejected'] } }, { $set: { 'remediation.status': 'resolved' } });
+  const resolved = await Finding.updateMany(gone, { $set: { status: 'resolved', resolvedAt: now } });
   const saved = await Finding.find({ repository, fingerprint: { $in: fingerprints } }).select('severity scanner publishedAt status').lean();
   await Scan.updateOne({ _id: scan._id }, { findings: saved.map((f) => f._id) });
   return { added: fingerprints.filter((f) => !before.has(f)).length, resolved: resolved.modifiedCount, active: saved.filter((f) => f.status !== 'ignored') };

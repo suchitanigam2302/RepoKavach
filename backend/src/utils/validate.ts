@@ -13,6 +13,9 @@ export function parse<T extends z.ZodType>(schema: T, input: unknown): z.output<
 
 export const objectId = z.string().regex(/^[0-9a-f]{24}$/i, 'Invalid id');
 
+export const branchName = z.string().min(1).max(255).regex(/^(?!-)[^\s~^:?*[\\\p{Cc}]+$/u, 'Invalid branch name');
+export const commitSha = z.string().regex(/^[0-9a-f]{40}$/, 'Invalid commit');
+
 export const pagination = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),

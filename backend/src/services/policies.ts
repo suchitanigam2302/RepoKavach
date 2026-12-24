@@ -1,5 +1,6 @@
 import type { InferSchemaType, Types } from 'mongoose';
 import { Policy, Workspace } from '../models/index.js';
+import { isDuplicate } from './accounts.js';
 
 /** Starting rules for a new workspace. Admins can change or delete all of them. */
 const defaults = [
@@ -10,8 +11,10 @@ const defaults = [
 ] as const;
 
 export async function ensureDefaultPolicies(workspace: Types.ObjectId) {
-  const first = await Workspace.findOneAndUpdate({ _id: workspace, policiesSeeded: { $ne: true } }, { policiesSeeded: true });
-  if (first) await Policy.insertMany(defaults.map((p) => ({ ...p, workspace })));
+  if (!(await Workspace.exists({ _id: workspace, policiesSeeded: { $ne: true } }))) return;
+  // Marked only after they are saved: if the database goes away in between, a workspace without rules would pass every scan.
+  await Policy.insertMany(defaults.map((p) => ({ ...p, workspace })), { ordered: false }).catch((err) => { if (!isDuplicate(err)) throw err; }); // another request added them
+  await Workspace.updateOne({ _id: workspace }, { policiesSeeded: true });
 }
 
 export interface PolicyInput { severity: string; scanner: string; publishedAt?: Date | null }

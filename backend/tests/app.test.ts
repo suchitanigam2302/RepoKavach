@@ -9,7 +9,7 @@ describe('API foundation', () => {
 
   it('reports healthy with secure headers', async () => {
     const res = await request(app).get('/api/v1/health').expect(200);
-    expect(res.body).toEqual({ status: 'ok', database: true });
+    expect(res.body).toEqual({ status: 'ok', database: true, connection: 'connected', since: expect.any(String), lastOutage: null });
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-powered-by']).toBeUndefined();
   });
@@ -28,9 +28,10 @@ describe('API foundation', () => {
 
   it('limits request rate', async () => {
     const limited = createApp({ requestsPerMinute: 2 });
-    await request(limited).get('/api/v1/health').expect(200);
-    await request(limited).get('/api/v1/health').expect(200);
-    const res = await request(limited).get('/api/v1/health').expect(429);
+    await request(limited).get('/api/v1/me').expect(401);
+    await request(limited).get('/api/v1/me').expect(401);
+    const res = await request(limited).get('/api/v1/me').expect(429);
+    await request(limited).get('/api/v1/health').expect(200); // open pages rely on it
     expect(res.body.error.code).toBe('rate_limited');
   });
 });

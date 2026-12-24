@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Code, FolderGit2, Lock, Package, Container, ListChecks, Gauge, Flag, Rocket,
-  ChevronRight, XCircle, Clock, CheckCircle2, ChevronDown,
+  XCircle, Clock, CheckCircle2, ChevronDown,
 } from 'lucide-react';
-import { PageHeader, StatusBadge, EmptyState } from '@/components/common/ui';
+import { PageHeader, StatusBadge, EmptyState, Tabs } from '@/components/common/ui';
 import { Select } from '@/components/common/controls';
 import { Loadable } from '@/components/common/data';
 import { useAccount } from '@/context/AuthContext';
@@ -12,28 +12,41 @@ import { statusMeta } from '@/data/status';
 import type { Page, Scan, ScanDetail, StageKey } from '@/data/types';
 import { duration, formatDate } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
+import { StageCards } from './StageCards';
+import { Workflow } from './Workflow';
 
 const stageIcons: Record<StageKey, typeof Code> = {
   validate: FolderGit2, source: Code, secrets: Lock, dependencies: Package, container: Container, aggregate: ListChecks, risk: Gauge, result: Flag,
 };
 const isActive = (scan: Scan) => scan.status === 'queued' || scan.status === 'running';
 
-/** Each pipeline run is one scan, shown stage by stage. */
 export default function Pipeline() {
+  const [tab, setTab] = useState('workflow');
+  const tabs = (
+    <div className="mb-6">
+      <Tabs tabs={[{ id: 'workflow', label: 'CI/CD Workflow' }, { id: 'scans', label: 'Scan Stages' }]} active={tab} onChange={setTab} />
+    </div>
+  );
+  return tab === 'workflow' ? <Workflow tabs={tabs} /> : <ScanRuns tabs={tabs} />;
+}
+
+/** Each run is one scan, shown stage by stage. */
+function ScanRuns({ tabs }: { tabs: ReactNode }) {
   const runs = useApi<Page<Scan>>('/scans?limit=25', (d) => (d.items.some(isActive) ? 3000 : null));
   return (
     <Loadable state={runs}>{({ items }) => (items.length === 0 ? (
       <div>
         <PageHeader breadcrumb={['Dashboard', 'Security Pipeline']} title="Security Pipeline" subtitle="Every scan, stage by stage, from download to final result." />
+        {tabs}
         <div className="glass-panel">
-          <EmptyState icon={Rocket} title="No pipeline runs yet" description="Each scan you start appears here with all its stages." />
+          <EmptyState icon={Rocket} title="No scans yet" description="Each scan you start appears here with all its stages." />
         </div>
       </div>
-    ) : <Runs runs={items} />)}</Loadable>
+    ) : <Runs runs={items} tabs={tabs} />)}</Loadable>
   );
 }
 
-function Runs({ runs }: { runs: Scan[] }) {
+function Runs({ runs, tabs }: { runs: Scan[]; tabs: ReactNode }) {
   const { timezone } = useAccount().preferences;
   const [chosen, setChosen] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -64,6 +77,7 @@ function Runs({ runs }: { runs: Scan[] }) {
           />
         }
       />
+      {tabs}
 
       <div className="glass-panel p-6 mb-6">
         <div className="flex flex-col lg:flex-row lg:items-center gap-4 mb-8">
@@ -75,7 +89,7 @@ function Runs({ runs }: { runs: Scan[] }) {
             </div>
             <div>
               <p className="text-base font-semibold text-white">{run.repo}</p>
-              <p className="text-xs text-slate-500">{run.branch}{run.commit && ` (${run.commit})`} · {run.trigger} · {formatDate(run.createdAt, timezone)}</p>
+              <p className="text-xs text-slate-500">{run.branch}{run.commit && ` (${run.commit})`} · {run.trigger.replace('_', ' ')} · {formatDate(run.createdAt, timezone)}</p>
             </div>
           </div>
           <div className="lg:ml-auto flex items-center gap-4">
@@ -92,32 +106,12 @@ function Runs({ runs }: { runs: Scan[] }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3">
-          {run.stages.map((stage, i) => {
-            const Icon = stageIcons[stage.key];
-            const m = statusMeta[stage.status];
-            return (
-              <div key={stage.key} className="relative">
-                {i < run.stages.length - 1 && (
-                  <ChevronRight className="hidden 2xl:block absolute top-1/2 -right-[13px] -translate-y-1/2 w-4 h-4 text-slate-600 z-10" />
-                )}
-                <button
-                  onClick={() => setStageKey(stage.key)}
-                  className={`w-full text-left glass-panel glass-hover p-4 h-full border ${
-                    stageKey === stage.key ? 'ring-1 ring-blue-500/40' : ''
-                  } ${m.border}`}
-                >
-                  <div className={`w-9 h-9 rounded-lg border flex items-center justify-center mb-3 ${m.bg} ${m.border}`}>
-                    <Icon className={`w-4.5 h-4.5 w-[18px] h-[18px] ${m.text}`} />
-                  </div>
-                  <p className="text-sm font-semibold text-white leading-tight">{stageLabels[stage.key]}</p>
-                  <p className={`text-xs mt-1 ${m.text}`}>{m.label}</p>
-                  <p className="text-[10px] text-slate-500 mt-2 font-mono">{stage.status === 'skipped' ? '—' : duration(stage.startedAt, stage.finishedAt)}</p>
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        <StageCards
+          columns="xl:grid-cols-4 2xl:grid-cols-8"
+          stages={run.stages.map((s) => ({ ...s, label: stageLabels[s.key], icon: stageIcons[s.key] }))}
+          selected={stageKey}
+          onSelect={(key) => setStageKey(key as StageKey)}
+        />
       </div>
 
       {selectedStage && (
@@ -177,7 +171,7 @@ function Runs({ runs }: { runs: Scan[] }) {
                   >
                     <td className="table-cell font-medium text-white">{r.repo}</td>
                     <td className="table-cell text-xs text-slate-400">{formatDate(r.createdAt, timezone)}</td>
-                    <td className="table-cell text-xs capitalize">{r.trigger}</td>
+                    <td className="table-cell text-xs capitalize">{r.trigger.replace('_', ' ')}</td>
                     <td className="table-cell">
                       <span className="text-sm font-medium text-slate-200">
                         {passed(r)}/{r.stages.length}
