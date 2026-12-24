@@ -249,7 +249,7 @@ export default function NewScan() {
           <div className="glass-panel px-5 py-4 flex items-start gap-3">
             <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
             <p className="text-xs text-slate-400">
-              OSEC downloads the code to a temporary folder on this server, reads it without running it, then deletes it.
+              RepoKavach downloads the code to a temporary folder on this server, reads it without running it, then deletes it.
               {engine?.isolated ? 'Each scanner runs in its own locked container without internet access.' : 'Scan only repositories you trust.'}{' '}
               <Link to="/policies" className="text-blue-400 hover:underline inline-flex items-center">
                 Review scan policies <ChevronRight className="w-3 h-3" />

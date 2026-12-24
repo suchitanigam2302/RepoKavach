@@ -48,7 +48,7 @@ export const errorCode = (error: unknown) => bodyOf(error)?.code;
 
 export function errorMessage(error: unknown): string {
   const body = bodyOf(error);
-  return body?.details?.[0]?.message ?? body?.message ?? 'Could not reach the OSEC server. Please try again.';
+  return body?.details?.[0]?.message ?? body?.message ?? 'Could not reach the RepoKavach server. Please try again.';
 }
 
 /** Saves a file from the API. A plain link would not carry the sign-in token. */
@@ -61,7 +61,7 @@ export async function download(path: string) {
     if (error instanceof AxiosError && error.response?.data instanceof Blob) error.response.data = JSON.parse(await error.response.data.text());
     throw error;
   }
-  const name = /filename="?([^";]+)"?/.exec(String(response.headers['content-disposition']))?.[1] ?? 'osec-download';
+  const name = /filename="?([^";]+)"?/.exec(String(response.headers['content-disposition']))?.[1] ?? 'repokavach-download';
   const link = document.createElement('a');
   link.href = URL.createObjectURL(response.data);
   link.download = name;

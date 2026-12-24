@@ -58,8 +58,8 @@ auth.post('/login', limitByAccount(), async (req, res) => {
   const accessToken = await startSession(req, res, user._id, membership.workspace);
   if (alert) {
     void sendMail({
-      to: user.email, subject: 'New sign-in to OSEC',
-      text: `Your OSEC account was signed in to from a new device:\n${device || 'Unknown device'}\n\nIf this was not you, change your password now.`,
+      to: user.email, subject: 'New sign-in to RepoKavach',
+      text: `Your RepoKavach account was signed in to from a new device:\n${device || 'Unknown device'}\n\nIf this was not you, change your password now.`,
     });
   }
   res.json({ accessToken, user: await describeAccount(user._id, membership.workspace) });
@@ -84,7 +84,7 @@ auth.post('/forgot', limitByAccount(), async (req, res) => {
   await PasswordReset.deleteMany({ user: user._id });
   await PasswordReset.create({ user: user._id, tokenHash: hashToken(value), expiresAt: new Date(Date.now() + 60 * 60_000) });
   await sendMail({
-    to: user.email, subject: 'Reset your OSEC password',
+    to: user.email, subject: 'Reset your RepoKavach password',
     text: `Use this link within one hour to choose a new password:\n${env.APP_URL}/reset-password#${value}\n\nIf you did not ask for this, ignore this email.`,
   });
 });
@@ -117,7 +117,7 @@ auth.post('/invite/accept', async (req, res) => {
   let user = await User.findOne({ email: invite.email }).select('+passwordHash');
   if (user) {
     if (!(await verifyPassword(body.password, user.passwordHash))) {
-      throw badRequest('You already have an OSEC account. Enter its current password.');
+      throw badRequest('You already have a RepoKavach account. Enter its current password.');
     }
     if (user.twoFactor?.enabled && !(body.code && (await consumeTwoFactorCode(user._id, body.code)))) {
       throw new ApiError(400, 'two_factor_required', 'Enter the code from your authenticator app.');

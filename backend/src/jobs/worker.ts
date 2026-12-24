@@ -60,7 +60,7 @@ export async function sendSummaries(now = new Date()) {
       const member = await Membership.findOne({ user: user._id });
       if (!member) continue;
       const s = await workspaceStats(member.workspace, k.days);
-      await sendMail({ to: user.email, subject: `OSEC: ${k.title}`, text: `Security score: ${s.score ?? 'no scans yet'}\nScans in this period: ${s.scans.recent}\nOpen findings: ${s.findings.open} (${s.findings.severities.critical} critical, ${s.findings.severities.high} high)\nResolved in this period: ${s.findings.resolved}\n${env.APP_URL}` });
+      await sendMail({ to: user.email, subject: `RepoKavach: ${k.title}`, text: `Security score: ${s.score ?? 'no scans yet'}\nScans in this period: ${s.scans.recent}\nOpen findings: ${s.findings.open} (${s.findings.severities.critical} critical, ${s.findings.severities.high} high)\nResolved in this period: ${s.findings.resolved}\n${env.APP_URL}` });
     }
   }
 }

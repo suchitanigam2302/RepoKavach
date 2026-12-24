@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from 'react';
-import { ShieldCheck, XCircle } from 'lucide-react';
+import { XCircle } from 'lucide-react';
+import { Logo } from '@/components/common/Logo';
 import { Spinner } from '@/components/common/ui';
 
 export function AuthLayout({ title, subtitle, children, footer }: { title: string; subtitle: string; children: ReactNode; footer?: ReactNode }) {
@@ -7,11 +8,9 @@ export function AuthLayout({ title, subtitle, children, footer }: { title: strin
     <main className="min-h-screen flex items-center justify-center px-4 py-10 bg-surface-950">
       <div className="w-full max-w-md">
         <div className="flex items-center justify-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center shadow-glow-blue">
-            <ShieldCheck className="w-5 h-5 text-white" />
-          </div>
+          <Logo className="w-10 h-10" />
           <div>
-            <p className="text-base font-bold text-white tracking-wide">OSEC</p>
+            <p className="text-base font-bold text-white tracking-wide">RepoKavach</p>
             <p className="text-[10px] text-slate-500 leading-tight">Security Platform</p>
           </div>
         </div>

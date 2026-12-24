@@ -1,4 +1,4 @@
-// Shows OSEC next to its live database records. Run e2e/demo.mjs once first. Needs the app running.
+// Shows RepoKavach next to its live database records. Run e2e/demo.mjs once first. Needs the app running.
 // Usage: node e2e/database.mjs      (add --check for a fast, hidden run)
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright-core';
@@ -13,7 +13,7 @@ const db = mongoose.connection.db;
 const browser = await chromium.launch({ channel: 'chrome', headless: check, slowMo: check ? 0 : 300, args: ['--start-maximized'] });
 const page = await (await browser.newContext({ viewport: check ? { width: 1500, height: 850 } : null })).newPage();
 page.setDefaultTimeout(15_000);
-await page.route('**/database-demo', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>OSEC and its database</title>
+await page.route('**/database-demo', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>RepoKavach and its database</title>
 <style>*{box-sizing:border-box}body{margin:0;display:flex;height:100vh;overflow:hidden;background:#0b1220;color:#e2e8f0;font:16px/1.5 Inter,system-ui,sans-serif}
 #app{flex:0 0 62%;overflow:hidden}iframe{border:0;width:142.86%;height:142.86%;transform:scale(.7);transform-origin:0 0}
 #db{flex:1;padding:20px;border-left:3px solid #2563eb;overflow:hidden}h1{font-size:19px;margin:0 0 8px}#note{min-height:100px}
@@ -49,7 +49,7 @@ try {
   const names = (await db.listCollections().toArray()).map((c) => c.name).sort();
   const counts = {};
   for (const name of names) counts[name] = await db.collection(name).countDocuments();
-  await show('Left: OSEC. Right: its database.', 'The website never touches the database directly. It asks the backend, the backend checks who you are, and then reads or saves in MongoDB. These are the collections and how many records each has.', 'database: osec', counts, 13);
+  await show('Left: RepoKavach. Right: its database.', 'The website never touches the database directly. It asks the backend, the backend checks who you are, and then reads or saves in MongoDB. These are the collections and how many records each has.', 'database: osec', counts, 13);
 
   await app.getByLabel('Email').fill(account.email);
   await app.getByLabel('Password').fill(account.password);

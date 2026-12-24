@@ -32,7 +32,7 @@ export default function ScanHistory() {
       <PageHeader
         breadcrumb={['Dashboard', 'Scan History']}
         title="Scan History"
-        subtitle="Every scan executed by OSEC, with outcomes and findings."
+        subtitle="Every scan executed by RepoKavach, with outcomes and findings."
         actions={
           <button className="btn-secondary" disabled={busy} onClick={() => act(() => download(`/scans/export${toQuery(filters)}`))}>
             <Download className="w-4 h-4" /> Export CSV

@@ -58,7 +58,7 @@ repositories.get('/:id', async (req, res) => {
     github = { branches, commits, error: null };
   } catch (err) {
     if (!(err instanceof ApiError)) throw err;
-    github = { branches: [], commits: [], error: err.message }; // still show what OSEC has stored
+    github = { branches: [], commits: [], error: err.message }; // still show what RepoKavach has stored
   }
   res.json({ ...(await present([repo]))[0], scanCount: await Scan.countDocuments({ repository: repo._id }), github });
 });

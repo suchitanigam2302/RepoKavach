@@ -35,5 +35,5 @@ activity.get('/', async (req, res) => {
 
 activity.get('/export', async (req, res) => {
   const items = await Activity.find(where(req.auth!.workspace, parse(filters, req.query))).sort({ createdAt: -1 }).limit(10_000).lean();
-  sendCsv(res, 'osec-activity.csv', toCsv(['Time', 'Who', 'Action', 'Target', 'Type'], items.map((a) => [a.createdAt, a.actorName, a.action, a.target, a.type])));
+  sendCsv(res, 'repokavach-activity.csv', toCsv(['Time', 'Who', 'Action', 'Target', 'Type'], items.map((a) => [a.createdAt, a.actorName, a.action, a.target, a.type])));
 });

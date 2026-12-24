@@ -35,7 +35,7 @@ export async function announceScan(scanId: Types.ObjectId) {
   const text = `${outcome.message}${newCritical ? `\n${newCritical} critical findings are new.` : ''}\n${env.APP_URL}${link}`;
   await Promise.all(users
     .filter((u) => (bad && u.preferences?.notify?.pipeline) || (newCritical && u.preferences?.notify?.critical))
-    .map((u) => sendMail({ to: u.email, subject: `OSEC: ${outcome.title} (${repository.name})`, text })));
+    .map((u) => sendMail({ to: u.email, subject: `RepoKavach: ${outcome.title} (${repository.name})`, text })));
   await alertIntegrations(scan.workspace, { scanId, title: outcome.title, text, important: bad || newCritical > 0 })
     .catch((err) => logger.error({ err }, 'Could not alert integrations'));
 }

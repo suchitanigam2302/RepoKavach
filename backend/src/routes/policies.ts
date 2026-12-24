@@ -16,7 +16,7 @@ const params = z.object({ id: objectId });
 const limit = z.coerce.number().int().min(0).max(100_000);
 const text = { name: z.string().trim().min(1).max(100), description: z.string().trim().min(1).max(500) };
 
-/** Each kind of policy must contain at least one rule OSEC can really check. */
+/** Each kind of policy must contain at least one rule RepoKavach can really check. */
 const definition = z.discriminatedUnion('category', [
   z.object({ ...text, category: z.literal('threshold'), config: z.object({ maxCritical: limit.optional(), maxHigh: limit.optional() }).refine((c) => c.maxCritical !== undefined || c.maxHigh !== undefined, 'Set at least one limit') }),
   z.object({ ...text, category: z.literal('gate'), config: z.object({ failOnSecrets: z.literal(true) }) }),

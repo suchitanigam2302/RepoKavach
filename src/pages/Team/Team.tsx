@@ -85,7 +85,7 @@ export default function Team() {
       <PageHeader
         breadcrumb={['Dashboard', 'Team & Access']}
         title="Team & Access"
-        subtitle="Manage who can view, scan and administer your OSEC workspace."
+        subtitle="Manage who can view, scan and administer your RepoKavach workspace."
         actions={isAdmin &&
           <button className="btn-primary" onClick={() => setInviteOpen(true)}>
             <UserPlus className="w-4 h-4" /> Invite Member
@@ -251,7 +251,7 @@ export default function Team() {
           setPendingDelete(null);
         }}
         title="Remove member?"
-        message={`${pendingDelete?.name ?? ''} will immediately lose access to this OSEC workspace.`}
+        message={`${pendingDelete?.name ?? ''} will immediately lose access to this RepoKavach workspace.`}
         confirmLabel="Remove"
       />
     </div>

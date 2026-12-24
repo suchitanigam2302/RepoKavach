@@ -1,8 +1,16 @@
-# OSEC: Open Source Security Evaluation and Checker
+<div align="center">
 
-OSEC is a self-hosted DevSecOps web app. Connect a public GitHub repository, and OSEC scans it with four open source security tools, removes duplicate results, scores the risk, checks it against your policies and explains how to fix each problem.
+<img src="docs/logo.svg" alt="RepoKavach logo" width="110">
 
-![OSEC dashboard](docs/screenshots/overview.png)
+# RepoKavach
+
+**Armour for your repositories**
+
+</div>
+
+RepoKavach is a self-hosted DevSecOps web app. Connect a public GitHub repository, and RepoKavach scans it with four open source security tools, removes duplicate results, scores the risk, checks it against your policies and explains how to fix each problem. "Kavach" is Hindi for armour or shield.
+
+![Dashboard](docs/screenshots/overview.png)
 
 ## Contents
 
@@ -91,7 +99,7 @@ flowchart LR
 
 ## Getting started
 
-You need [Node.js](https://nodejs.org) 22, [Git](https://git-scm.com) and [Docker Desktop](https://www.docker.com/products/docker-desktop/), with about 8 GB of free disk space. OSEC is developed and tested on Windows 11. Run the commands in Git Bash.
+You need [Node.js](https://nodejs.org) 22, [Git](https://git-scm.com) and [Docker Desktop](https://www.docker.com/products/docker-desktop/), with about 8 GB of free disk space. RepoKavach is developed and tested on Windows 11. Run the commands in Git Bash.
 
 **1. Download and install**
 
@@ -129,14 +137,14 @@ Run the second command three times and fill in `.env`:
 docker compose up -d
 ```
 
-**5. Start OSEC, using two terminals**
+**5. Start RepoKavach, using two terminals**
 
 ```bash
 npm run dev --prefix backend   # terminal 1: API and scan worker
 npm run dev                    # terminal 2: web app
 ```
 
-Open http://localhost:5180, create a workspace and start a scan from **New Scan**. The first dependency scan downloads the vulnerability database, so it takes longer. Emails sent by OSEC appear at http://localhost:8025.
+Open http://localhost:5180, create a workspace and start a scan from **New Scan**. The first dependency scan downloads the vulnerability database, so it takes longer. Emails sent by RepoKavach appear at http://localhost:8025.
 
 ## Configuration
 
@@ -224,7 +232,7 @@ All endpoints start with `/api/v1`. Apart from the health check and sign-in endp
 - **Secrets:** integration keys are encrypted and never sent back to the browser. The values of secrets found in scanned code are never stored.
 - **Input:** requests are validated and rate limited.
 
-To report a security problem in OSEC, please contact the maintainer privately instead of opening a public issue.
+To report a security problem in RepoKavach, please contact the maintainer privately instead of opening a public issue.
 
 ## Limitations and roadmap
 
@@ -235,8 +243,8 @@ To report a security problem in OSEC, please contact the maintainer privately in
 - [ ] Light theme
 - [ ] The whole app in Docker with one command
 
-Automated scanners can miss problems and report false ones. Use OSEC alongside code review, not instead of it.
+Automated scanners can miss problems and report false ones. Use RepoKavach alongside code review, not instead of it.
 
 ## Acknowledgements
 
-OSEC relies on [Semgrep](https://semgrep.dev), [Bandit](https://bandit.readthedocs.io), [Gitleaks](https://gitleaks.io) and [Trivy](https://trivy.dev), which have their own licenses.
+RepoKavach relies on [Semgrep](https://semgrep.dev), [Bandit](https://bandit.readthedocs.io), [Gitleaks](https://gitleaks.io) and [Trivy](https://trivy.dev), which have their own licenses.

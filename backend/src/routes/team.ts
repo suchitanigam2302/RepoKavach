@@ -51,8 +51,8 @@ team.post('/invites', admin, async (req, res) => {
   );
   const place = await Workspace.findById(workspace).lean();
   const emailSent = await sendMail({
-    to: body.email, subject: 'You have been invited to OSEC',
-    text: `You have been invited to join the OSEC workspace "${place?.name}" as ${body.role}.\nAccept within 7 days:\n${env.APP_URL}/accept-invite#${token}`,
+    to: body.email, subject: 'You have been invited to RepoKavach',
+    text: `You have been invited to join the RepoKavach workspace "${place?.name}" as ${body.role}.\nAccept within 7 days:\n${env.APP_URL}/accept-invite#${token}`,
   });
   await logActivity(workspace, user, { type: 'team', action: 'invited a new team member', target: `${body.email} (${body.role})` });
   res.status(201).json({ id: String(invite!._id), emailSent });

@@ -8,7 +8,7 @@ import { startWorker } from './jobs/worker.js';
 await connectDb(env.MONGO_URI);
 const server = createApp().listen(env.PORT, env.HOST, (err) => {
   if (err) throw err;
-  logger.info(`OSEC API listening on http://${env.HOST}:${env.PORT}`);
+  logger.info(`RepoKavach API listening on http://${env.HOST}:${env.PORT}`);
 });
 
 const stopWorker = startWorker();

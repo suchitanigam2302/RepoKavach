@@ -44,7 +44,7 @@ export default function Help() {
       <PageHeader
         breadcrumb={['Dashboard', 'Help & Documentation']}
         title="Help & Documentation"
-        subtitle="Guides, FAQs and platform usage instructions for OSEC."
+        subtitle="Guides, FAQs and platform usage instructions for RepoKavach."
       />
 
       <div className="glass-panel p-5 mb-6 flex flex-col sm:flex-row items-start sm:items-center gap-4">
@@ -52,7 +52,7 @@ export default function Help() {
           <Rocket className="w-5 h-5 text-blue-400" />
         </div>
         <div className="flex-1">
-          <h3 className="text-sm font-semibold text-white">New to OSEC?</h3>
+          <h3 className="text-sm font-semibold text-white">New to RepoKavach?</h3>
           <p className="text-xs text-slate-400 mt-0.5">
             Start by connecting a repository, run your first scan, then enforce a policy — the guides below walk through each step.
           </p>

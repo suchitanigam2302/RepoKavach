@@ -24,7 +24,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const firstSentence = (text: string) => clip(text.replace(/\s+/g, ' ').split(/(?<=\.)\s/)[0]!.trim(), 160);
 const cweId = (value?: string) => /CWE-\d+/.exec(value ?? '')?.[0];
 const humanize = (id: string) => { const words = id.split('.').at(-1)!.replaceAll('-', ' ').replaceAll('_', ' '); return words[0]!.toUpperCase() + words.slice(1); };
-const rescan: RawFinding['steps'][number] = { instruction: 'Run a new OSEC scan. The finding closes itself once it is no longer detected.' };
+const rescan: RawFinding['steps'][number] = { instruction: 'Run a new RepoKavach scan. The finding closes itself once it is no longer detected.' };
 const isLevel = (v: string): v is 'critical' | 'high' | 'medium' | 'low' => ['critical', 'high', 'medium', 'low'].includes(v);
 const level = (value: string) => { const v = value.toLowerCase(); return isLevel(v) ? v : 'low'; };
 

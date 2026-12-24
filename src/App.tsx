@@ -21,7 +21,7 @@ function Gate() {
   }
   if (status === 'offline') {
     return (
-      <AuthLayout title="OSEC is unavailable" subtitle="The server could not be reached. Check that the backend is running.">
+      <AuthLayout title="RepoKavach is unavailable" subtitle="The server could not be reached. Check that the backend is running.">
         <button className="btn-primary w-full" onClick={retry}>Try again</button>
       </AuthLayout>
     );

@@ -1,3 +1,4 @@
+import { Logo } from '@/components/common/Logo';
 import { Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ScanSearch, FolderGit2, History, Bug, FileBarChart,
@@ -42,12 +43,10 @@ export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; on
         } w-60 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="flex items-center gap-3 h-16 px-4 shrink-0 border-b border-white/[0.06]">
-          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center shadow-glow-blue shrink-0">
-            <ShieldCheck className="w-5 h-5 text-white" />
-          </div>
+          <Logo className="w-9 h-9" />
           {!sidebarCollapsed && (
             <div className="min-w-0">
-              <p className="text-sm font-bold text-white tracking-wide">OSEC</p>
+              <p className="text-sm font-bold text-white tracking-wide">RepoKavach</p>
               <p className="text-[10px] text-slate-500 leading-tight">Security Platform</p>
             </div>
           )}

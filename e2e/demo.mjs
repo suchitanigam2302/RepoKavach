@@ -1,4 +1,4 @@
-// Guided tour of OSEC in a visible Chrome window. Needs the app running.
+// Guided tour of RepoKavach in a visible Chrome window. Needs the app running.
 // Usage: node e2e/demo.mjs          (add --check for a fast, hidden run)
 import { chromium } from 'playwright-core';
 
@@ -39,7 +39,7 @@ const btn = (name) => page.getByRole('button', { name, exact: true });
 try {
   await page.goto(`${base}/register`);
   await page.getByLabel('Full name').waitFor();
-  await say('WELCOME', 'This is a tour of OSEC. Sit back: it clicks by itself. First, creating a workspace.');
+  await say('WELCOME', 'This is a tour of RepoKavach. Sit back: it clicks by itself. First, creating a workspace.');
   await page.getByLabel('Full name').fill(account.name);
   await page.getByLabel('Workspace name').fill(account.workspace);
   await page.getByLabel('Work email').fill(account.email);
@@ -63,7 +63,7 @@ try {
     await page.getByPlaceholder('https://github.com/owner/repository').fill(REPO);
     await btn('Validate Repository').click();
     await page.getByText('Repository accessible').waitFor();
-    await say('REAL DATA', '2 of 14, New Scan: OSEC just asked GitHub about this project. Its real branches are in the list.', 6);
+    await say('REAL DATA', '2 of 14, New Scan: RepoKavach just asked GitHub about this project. Its real branches are in the list.', 6);
     await shot('new-scan');
     await page.locator('main').getByText('Infrastructure as Code').first().waitFor();
     await btn('Start Scan').click();

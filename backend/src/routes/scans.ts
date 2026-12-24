@@ -57,7 +57,7 @@ scans.get('/engine', (_req, res) => {
 
 scans.get('/export', async (req, res) => {
   const { items } = await find(req.auth!.workspace, req.query, 10_000);
-  sendCsv(res, 'osec-scans.csv', toCsv(
+  sendCsv(res, 'repokavach-scans.csv', toCsv(
     ['Scan', 'Repository', 'Branch', 'Commit', 'Started', 'Finished', 'Status', 'Score', 'Critical', 'High', 'Medium', 'Low'],
     items.map((s) => [s.id, `${s.owner}/${s.repo}`, s.branch, s.commit, s.startedAt, s.finishedAt, s.status, s.score, s.severityCounts?.critical, s.severityCounts?.high, s.severityCounts?.medium, s.severityCounts?.low]),
   ));

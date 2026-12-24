@@ -49,7 +49,7 @@ export default function AcceptInvite() {
     <AuthLayout title={`Join ${preview.workspace}`} subtitle={`You were invited as ${preview.role} with ${preview.email}.`}>
       <AuthForm onSubmit={submit} busy={busy} error={error} submitLabel="Join workspace">
         <Field label="Full name" value={name} onChange={setName} autoComplete="name" maxLength={100} />
-        <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete="new-password" hint="At least 10 characters. If you already have an OSEC account, enter its password." autoFocus />
+        <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete="new-password" hint="At least 10 characters. If you already have a RepoKavach account, enter its password." autoFocus />
         {needsCode && <Field label="Authentication code" value={code} onChange={setCode} autoComplete="one-time-code" />}
       </AuthForm>
     </AuthLayout>

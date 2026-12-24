@@ -85,7 +85,7 @@ me.post('/2fa/setup', sensitive, async (req, res) => {
     { $set: { 'twoFactor.secret': encrypt(secret) }, $unset: { 'twoFactor.lastStep': 1 } },
   );
   if (!user) throw conflict('Two-factor authentication is already on.');
-  const uri = `otpauth://totp/OSEC:${encodeURIComponent(user.email)}?secret=${secret}&issuer=OSEC`;
+  const uri = `otpauth://totp/RepoKavach:${encodeURIComponent(user.email)}?secret=${secret}&issuer=RepoKavach`;
   res.json({ secret, qr: await QRCode.toDataURL(uri) });
 });
 

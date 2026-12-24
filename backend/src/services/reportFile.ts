@@ -20,13 +20,13 @@ const day = (date: Date) => date.toISOString().slice(0, 10);
 
 export function pdfReport(d: ReportData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: d.name, Author: 'OSEC' } });
+    const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: d.name, Author: 'RepoKavach' } });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c)).on('end', () => resolve(Buffer.concat(chunks))).on('error', reject);
     const heading = (text: string) => doc.moveDown(1).font('Helvetica-Bold').fontSize(14).fillColor('#0f172a').text(text).moveDown(0.4);
     const line = (text: string, color = '#334155') => doc.font('Helvetica').fontSize(10).fillColor(color).text(latin(text));
 
-    doc.font('Helvetica-Bold').fontSize(20).fillColor('#1d4ed8').text('OSEC security report');
+    doc.font('Helvetica-Bold').fontSize(20).fillColor('#1d4ed8').text('RepoKavach security report');
     doc.fontSize(13).fillColor('#0f172a').text(latin(d.name));
     line(`${d.workspace}  |  ${day(d.from)} to ${day(d.to)}`, '#64748b');
     heading('Summary');

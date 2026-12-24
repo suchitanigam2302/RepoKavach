@@ -1,8 +1,8 @@
 import type { HelpArticle } from './types';
 
 export const helpArticles: HelpArticle[] = [
-  { id: 'h1', title: 'Connect your first repository', category: 'Getting Started', summary: 'Link a public GitHub repository so OSEC can scan it.', body: [
-    'On the Repositories page, select Add Repository and paste the GitHub link. OSEC reads its details, branches and recent commits from GitHub.',
+  { id: 'h1', title: 'Connect your first repository', category: 'Getting Started', summary: 'Link a public GitHub repository so RepoKavach can scan it.', body: [
+    'On the Repositories page, select Add Repository and paste the GitHub link. RepoKavach reads its details, branches and recent commits from GitHub.',
     'Public repositories work without any setup. Private repositories are not supported yet.',
   ] },
   { id: 'h2', title: 'Running and configuring scans', category: 'Scanning', summary: 'Choose the checks and the branch for each scan.', body: [
@@ -25,13 +25,13 @@ export const helpArticles: HelpArticle[] = [
   ] },
   { id: 'h6', title: 'Connecting Slack, Email and Jira', category: 'Integrations', summary: 'Send results to the tools your team already uses.', body: [
     'Slack receives the result of every scan. Email goes out when a scan fails or finds new critical problems. Jira gets a ticket for each new critical finding, up to 10 per scan.',
-    'OSEC contacts the service when you connect it, so a wrong setting shows up immediately. Keys and tokens are stored encrypted and never shown again.',
+    'RepoKavach contacts the service when you connect it, so a wrong setting shows up immediately. Keys and tokens are stored encrypted and never shown again.',
   ] },
 ];
 
 export const faqs: { q: string; a: string }[] = [
-  { q: 'Does OSEC store my source code?', a: 'No. The code is downloaded to a temporary folder on the OSEC server, read by the scanners and deleted when the scan ends. Findings are kept, including file names and line numbers. Secret values are never stored.' },
-  { q: 'Does OSEC run my code?', a: 'No. The scanners only read files. They run in locked containers without internet access, or directly on the server if it was set up without Docker. The New Scan page tells you which applies; without Docker, scan only repositories you trust.' },
+  { q: 'Does RepoKavach store my source code?', a: 'No. The code is downloaded to a temporary folder on the RepoKavach server, read by the scanners and deleted when the scan ends. Findings are kept, including file names and line numbers. Secret values are never stored.' },
+  { q: 'Does RepoKavach run my code?', a: 'No. The scanners only read files. They run in locked containers without internet access, or directly on the server if it was set up without Docker. The New Scan page tells you which applies; without Docker, scan only repositories you trust.' },
   { q: 'Can I scan private repositories?', a: 'Not yet. Only public GitHub repositories are supported for now.' },
   { q: 'How do I ignore a finding that is not relevant?', a: 'Open it on the Vulnerabilities page, choose Ignore Finding and give a reason. Ignored findings no longer affect scores or policies, but stay visible.' },
   { q: 'Who can do what?', a: 'Admins manage policies, integrations and the team. Developers connect repositories, run scans, create reports and update findings. Viewers can only look.' },

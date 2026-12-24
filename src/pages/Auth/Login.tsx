@@ -25,7 +25,7 @@ export default function Login() {
 
   return (
     <AuthLayout title="Sign in" subtitle="Welcome back to your security workspace."
-      footer={<>New to OSEC? <Link to="/register" className="text-blue-400 hover:text-blue-300">Create a workspace</Link></>}>
+      footer={<>New to RepoKavach? <Link to="/register" className="text-blue-400 hover:text-blue-300">Create a workspace</Link></>}>
       <AuthForm onSubmit={submit} busy={busy} error={error} submitLabel="Sign in">
         <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="username" autoFocus />
         <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete="current-password" />

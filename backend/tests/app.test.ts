@@ -14,7 +14,7 @@ describe('API foundation', () => {
     expect(res.headers['x-powered-by']).toBeUndefined();
   });
 
-  it('only allows the OSEC frontend origin', async () => {
+  it('only allows the RepoKavach frontend origin', async () => {
     const res = await request(app).get('/api/v1/health').set('Origin', 'https://evil.example');
     expect(res.headers['access-control-allow-origin']).toBe('http://localhost:5173');
   });

@@ -54,6 +54,6 @@ reports.get('/:id/download', async (req, res) => {
   const { id } = parse(z.object({ id: objectId }), req.params);
   const report = await Report.findOne({ _id: id, workspace: req.auth!.workspace }).select('+file');
   if (!report) throw notFound('Report');
-  res.attachment(`osec-${report.name.replace(/[^\w.-]+/g, '-')}.${report.format.toLowerCase()}`);
+  res.attachment(`repokavach-${report.name.replace(/[^\w.-]+/g, '-')}.${report.format.toLowerCase()}`);
   res.type(report.format === 'PDF' ? 'application/pdf' : 'text/csv').send(report.file);
 });

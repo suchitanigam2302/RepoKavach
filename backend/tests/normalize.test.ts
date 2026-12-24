@@ -39,7 +39,7 @@ describe('scanner results', () => {
 
 describe('running tools', () => {
   const base = { cwd: process.cwd(), toolDir: '.', tempDir: process.cwd() };
-  it('hides OSEC secrets from them', async () => {
+  it('hides RepoKavach secrets from them', async () => {
     const { log } = await run(process.execPath, ['-e', 'console.log(JSON.stringify(process.env))'], { ...base, timeoutMs: 10_000, signal: new AbortController().signal });
     expect(log).toContain('PATH');
     expect(log).not.toMatch(/JWT|ENCRYPTION|MONGO/);

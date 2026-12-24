@@ -126,7 +126,7 @@ export default function Settings() {
 
         {tab === 'preferences' && (
           <div className="p-6 space-y-5">
-            <SectionHeader icon={Palette} title="Theme & appearance" desc="OSEC currently uses the dark enterprise theme." />
+            <SectionHeader icon={Palette} title="Theme & appearance" desc="RepoKavach currently uses the dark enterprise theme." />
             <div>
               <label className="block text-xs font-medium text-slate-400 mb-2">Theme</label>
               <div className="grid grid-cols-3 gap-3">
@@ -192,7 +192,7 @@ export default function Settings() {
         open={logoutOpen}
         onClose={() => setLogoutOpen(false)}
         onConfirm={() => { setLogoutOpen(false); signOut().catch((err) => toast('error', 'Could not sign out', errorMessage(err))); }}
-        title="Log out of OSEC?"
+        title="Log out of RepoKavach?"
         message="You will be returned to the sign-in screen. Any unsaved dashboard filters will be cleared."
         confirmLabel="Log out"
         danger

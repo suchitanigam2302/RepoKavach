@@ -70,7 +70,7 @@ export default function Repositories() {
       <PageHeader
         breadcrumb={['Dashboard', 'Repositories']}
         title="Repositories"
-        subtitle="Connected GitHub repositories monitored by OSEC."
+        subtitle="Connected GitHub repositories monitored by RepoKavach."
         actions={canEdit &&
           <button className="btn-primary" onClick={() => setAddOpen(true)}>
             <Plus className="w-4 h-4" /> Add Repository
@@ -262,7 +262,7 @@ export default function Repositories() {
           setPendingDelete(null);
         }}
         title="Remove repository?"
-        message={`${pendingDelete?.name ?? ''} will be disconnected, and its scans and findings will be deleted from OSEC. This cannot be undone.`}
+        message={`${pendingDelete?.name ?? ''} will be disconnected, and its scans and findings will be deleted from RepoKavach. This cannot be undone.`}
         confirmLabel="Remove"
       />
     </div>

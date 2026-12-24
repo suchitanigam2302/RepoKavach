@@ -12,7 +12,7 @@ export default function ForgotPassword() {
 
   if (sent) {
     return (
-      <AuthLayout title="Check your inbox" subtitle={`If ${email} has an OSEC account, a reset link is on its way. It works for one hour.`}>{back}</AuthLayout>
+      <AuthLayout title="Check your inbox" subtitle={`If ${email} has a RepoKavach account, a reset link is on its way. It works for one hour.`}>{back}</AuthLayout>
     );
   }
   return (

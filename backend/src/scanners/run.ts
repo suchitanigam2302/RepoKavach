@@ -9,7 +9,7 @@ export interface RunOptions { cwd: string; timeoutMs: number; signal: AbortSigna
   network?: boolean;
 }
 
-/** Scanners get only the variables they need, never OSEC's own secrets. */
+/** Scanners get only the variables they need, never RepoKavach's own secrets. */
 const safeEnv = ({ toolDir, tempDir, env }: RunOptions): NodeJS.ProcessEnv => ({
   SystemRoot: process.env.SystemRoot,
   PATHEXT: process.env.PATHEXT,
@@ -38,7 +38,7 @@ export function containerArgs(name: string, command: string, args: string[], o: 
     '--mount', 'type=volume,source=osec-trivy-cache,target=/cache',
     ...Object.entries(env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
     o.image!,
-    // The container also ends by itself, even if OSEC is no longer there to stop it.
+    // The container also ends by itself, even if RepoKavach is no longer there to stop it.
     'timeout', '-k', '5', String(Math.ceil(o.timeoutMs / 1000) + 10), command, ...args.map(inside),
   ];
 }

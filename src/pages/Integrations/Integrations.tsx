@@ -56,7 +56,7 @@ export default function Integrations() {
 
   const disconnect = (d: Definition) => act(async () => {
     await api.delete(`/integrations/${d.id}`);
-    toast('info', `${d.name} disconnected`, 'OSEC no longer sends anything to it.');
+    toast('info', `${d.name} disconnected`, 'RepoKavach no longer sends anything to it.');
     await state.reload();
   });
 
@@ -153,7 +153,7 @@ export default function Integrations() {
               <p className="text-xs text-slate-400">
                 {configuring.connected
                   ? 'This integration is active. Leave a hidden field empty to keep its saved value.'
-                  : `OSEC tests the connection before saving it. Tokens and webhook links are stored encrypted.`}
+                  : `RepoKavach tests the connection before saving it. Tokens and webhook links are stored encrypted.`}
               </p>
             </div>
             {(configuring.fields ?? []).map((f) => (
@@ -178,7 +178,7 @@ export default function Integrations() {
         onClose={() => setPendingToggle(null)}
         onConfirm={() => { if (pendingToggle) void disconnect(pendingToggle); setPendingToggle(null); }}
         title={`Disconnect ${pendingToggle?.name ?? ''}?`}
-        message="OSEC will stop exchanging data with this service. Your configuration will be kept in case you reconnect later."
+        message="RepoKavach will stop exchanging data with this service. Your configuration will be kept in case you reconnect later."
         confirmLabel="Disconnect"
       />
     </div>
