@@ -78,7 +78,8 @@ try {
 
   await step('ignore needs a reason, then reopen', async () => {
     await open('/vulnerabilities');
-    await page.locator('main tbody tr').first().click();
+    await page.locator('main button', { hasText: 'Fix within 30 days' }).click(); // critical and high need approval instead
+    await page.locator('main tbody tr', { hasNotText: /Critical|High/ }).first().click();
     await btn('Ignore Finding').click();
     assert(await btn('Ignore Finding').isDisabled());
     await page.locator('textarea').fill('Checked by the browser test');
@@ -92,7 +93,7 @@ try {
 
   await step('remediation shows the resolved item', async () => {
     await open('/remediation');
-    await page.locator('main button', { hasText: 'remediation items' }).nth(2).click();
+    await page.locator('main button', { hasText: 'remediation items' }).nth(5).click();
     await text('1 found').waitFor();
   });
 

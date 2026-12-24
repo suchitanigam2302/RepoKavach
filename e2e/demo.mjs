@@ -116,6 +116,7 @@ try {
   if (shots) await (await pdf).saveAs(`${shots}/report.pdf`);
   await shot('reports');
   await open('/pipeline');
+  await page.getByRole('button', { name: 'Scan Stages' }).click();
   await page.locator('main button', { hasText: 'Source Analysis' }).click();
   await say('REAL DATA', '8 of 14, Security Pipeline: each scan stage by stage, with the scanner output.', 6);
   await shot('pipeline');
