@@ -9,11 +9,13 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, RadialBarChart, RadialBar, PolarAngleAxis,
 } from 'recharts';
 import { Loadable } from '@/components/common/data';
+import { KpiCard } from '@/components/common/KpiCard';
 import { EmptyState, PageHeader, StatusBadge } from '@/components/common/ui';
 import { Select } from '@/components/common/controls';
 import { useAccount, useCanEdit } from '@/context/AuthContext';
 import { severityMeta, statusMeta } from '@/data/status';
 import type { DashboardStats, Severity } from '@/data/types';
+import { tooltipStyle } from '@/lib/chart';
 import { formatDate, scoreColor, timeAgo } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
 
@@ -88,21 +90,7 @@ function Dashboard({ stats, days }: { stats: DashboardStats; days: string }) {
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-        {kpis.map((k) => {
-          const Icon = kpiIcons[k.id];
-          return (
-            <div key={k.id} className="glass-panel glass-hover p-5">
-              <div className="flex items-start justify-between mb-4">
-                <div className={`w-10 h-10 rounded-lg border flex items-center justify-center ${kpiAccents[k.id]}`}>
-                  <Icon className="w-5 h-5" />
-                </div>
-                <span className={`text-xs font-medium ${k.good ? 'text-emerald-400' : 'text-red-400'}`}>{k.note}</span>
-              </div>
-              <p className="text-3xl font-bold text-white tracking-tight">{k.value}</p>
-              <p className="text-xs text-slate-500 mt-1">{k.label}</p>
-            </div>
-          );
-        })}
+        {kpis.map((k) => <KpiCard key={k.id} icon={kpiIcons[k.id]} accent={kpiAccents[k.id]} value={k.value} label={k.label} note={k.note} good={k.good} />)}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-6">
@@ -158,7 +146,7 @@ function Dashboard({ stats, days }: { stats: DashboardStats; days: string }) {
               <EmptyState icon={ScanSearch} title="No scores yet" description="Your score history appears here after the first completed scan." />
             ) : <ResponsiveContainer width="100%" height="100%">
               <LineChart data={trend} margin={{ top: 5, right: 10, left: -18, bottom: 0 }}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <CartesianGrid stroke="rgb(var(--white) / 0.05)" vertical={false} />
                 <XAxis dataKey="date" tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis domain={[0, 100]} tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} />
@@ -184,7 +172,7 @@ function Dashboard({ stats, days }: { stats: DashboardStats; days: string }) {
                 endAngle={-30}
               >
                 <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
-                <RadialBar dataKey="value" cornerRadius={12} background={{ fill: 'rgba(255,255,255,0.05)' }} />
+                <RadialBar dataKey="value" cornerRadius={12} background={{ fill: 'rgb(var(--white) / 0.05)' }} />
               </RadialBarChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
@@ -279,11 +267,3 @@ function Row({ label, value }: { label: string; value: number | null }) {
     </div>
   );
 }
-
-const tooltipStyle = {
-  background: 'rgba(13, 19, 36, 0.95)',
-  border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: '8px',
-  fontSize: '12px',
-  color: '#E2E8F0',
-};

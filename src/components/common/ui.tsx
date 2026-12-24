@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { X, Loader2 } from 'lucide-react';
 
@@ -10,6 +11,7 @@ export function PageHeader({
   actions?: ReactNode;
   breadcrumb?: string[];
 }) {
+  const admin = useLocation().pathname.startsWith('/admin/');
   return (
     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
       <div>
@@ -18,7 +20,7 @@ export function PageHeader({
             {breadcrumb.map((crumb, i) => (
               <span key={i} className="flex items-center gap-1.5">
                 {i > 0 && <span className="text-slate-600">/</span>}
-                <span className={i === breadcrumb.length - 1 ? 'text-slate-400' : ''}>{crumb}</span>
+                <span className={i === breadcrumb.length - 1 ? 'text-slate-400' : ''}>{i === 0 && admin ? 'Admin Panel' : crumb}</span>
               </span>
             ))}
           </p>
@@ -92,6 +94,14 @@ export function Modal({
   footer?: ReactNode;
   width?: string;
 }) {
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
@@ -100,7 +110,10 @@ export function Modal({
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.18 }}
-        className={`relative ${width} w-full glass-panel border-white/[0.1] bg-surface-850/95 p-6`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`relative ${width} w-full max-h-full overflow-y-auto glass-panel border-white/[0.1] bg-surface-850/95 p-6`}
       >
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-lg font-semibold text-white">{title}</h2>

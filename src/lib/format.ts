@@ -27,6 +27,9 @@ export function duration(start: string | null, end: string | null): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
 }
 
+/** In the units Docker uses: 1 MB is a million bytes. */
+export const fileSize = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+
 export const location = (item: { file: string; line: number | null }) => (item.line ? `${item.file}:${item.line}` : item.file);
 
 export const scoreColor = (score: number | null) =>

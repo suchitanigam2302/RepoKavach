@@ -10,6 +10,13 @@ export const testOutbox: Mail[] = [];
 const smtp = env.SMTP_URL ? createTransport(env.SMTP_URL) : null;
 if (!smtp && env.NODE_ENV === 'production') throw new Error('SMTP_URL is required in production.');
 
+/** Signs in to the mail server without sending anything. Null means that none is set up. */
+export async function checkMail(): Promise<boolean | null> {
+  if (!smtp) return null;
+  const timeout = new Promise<false>((resolve) => { setTimeout(() => resolve(false), 5000).unref(); });
+  return Promise.race([smtp.verify().then(() => true, () => false), timeout]);
+}
+
 /** Sends in the background. Returns false if the mail could not be handed over. */
 export async function sendMail(mail: Mail): Promise<boolean> {
   if (env.NODE_ENV === 'test') {

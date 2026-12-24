@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAccount } from '@/context/AuthContext';
 import { DataProvider } from '@/context/DataContext';
 import { NotificationProvider } from '@/context/NotificationContext';
+import { OutageBanner } from '@/components/common/OutageBanner';
 import { AppRoutes } from '@/routes/AppRoutes';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
@@ -26,6 +27,7 @@ export function AppShell() {
             <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
             <div className="flex-1 flex flex-col min-w-0 min-h-screen">
               <Topbar onOpenMobile={() => setMobileOpen(true)} />
+              <OutageBanner />
               <main className="flex-1 px-4 lg:px-6 py-8 max-w-[1600px] w-full mx-auto">
                 <AppRoutes />
               </main>

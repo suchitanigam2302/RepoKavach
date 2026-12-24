@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, ChevronDown, Search, Menu, LogOut, Settings, UserCircle, CheckCheck, X, ScanSearch, Bug, XCircle, Info } from 'lucide-react';
+import { Bell, ChevronDown, Gauge, Search, Menu, LogOut, Settings, UserCircle, CheckCheck, X, ScanSearch, Bug, XCircle, Info } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useAccount, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -8,7 +8,7 @@ import { errorMessage } from '@/lib/api';
 import { initialsOf, timeAgo } from '@/lib/format';
 import { useRepos } from '@/context/DataContext';
 import { useNotifications } from '@/context/NotificationContext';
-import { navItems } from './Sidebar';
+import { adminItems, inAdminPanel, navItems } from './nav';
 import type { AppNotification } from '@/data/types';
 
 export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
@@ -23,7 +23,8 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   const location = useLocation();
-  const current = navItems.find((n) => n.to === location.pathname);
+  const adminPanel = inAdminPanel(location.pathname);
+  const current = (adminPanel ? adminItems : navItems).find((n) => n.to === location.pathname);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -42,7 +43,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
       </button>
 
       <p className="hidden md:block text-sm text-slate-400">
-        {current ? <><span className="text-slate-600">Dashboard / </span><span className="text-white font-medium">{current.label}</span></> : 'Dashboard'}
+        {current ? <><span className="text-slate-600">{adminPanel ? 'Admin Panel' : 'Dashboard'} / </span><span className="text-white font-medium">{current.label}</span></> : 'Dashboard'}
       </p>
 
       <div className="flex-1 flex items-center justify-end gap-2 lg:gap-3">
@@ -57,7 +58,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
           </kbd>
         </button>
 
-        <div className="relative" ref={notifRef}>
+        <div className="sm:relative" ref={notifRef}>
           <button
             onClick={() => { setNotifOpen((v) => !v); setUserMenu(false); }}
             className="relative w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.05] transition-colors"
@@ -65,13 +66,13 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
           >
             <Bell className="w-[18px] h-[18px]" />
             {unreadCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-[9px] font-bold text-white flex items-center justify-center">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-[9px] font-bold text-pure flex items-center justify-center">
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
           </button>
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-[22rem] glass-panel bg-surface-850/95 shadow-glass overflow-hidden">
+            <div className="absolute inset-x-4 top-full sm:left-auto sm:right-0 mt-2 sm:w-[22rem] glass-panel bg-surface-850 shadow-glass overflow-hidden">
               <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
                 <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                   Notifications{unreadCount > 0 ? ` · ${unreadCount} new` : ''}
@@ -108,14 +109,14 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
             onClick={() => { setUserMenu((v) => !v); setNotifOpen(false); }}
             className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-white/[0.05] transition-colors"
           >
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-pure">
               {initialsOf(user.name)}
             </div>
             <span className="hidden xl:block text-sm font-medium text-slate-200">{user.name}</span>
             <ChevronDown className="hidden xl:block w-3.5 h-3.5 text-slate-500" />
           </button>
           {userMenu && (
-            <div className="absolute right-0 mt-2 w-52 glass-panel bg-surface-850/95 p-1.5 shadow-glass">
+            <div className="absolute right-0 mt-2 w-52 glass-panel bg-surface-850 p-1.5 shadow-glass">
               <div className="px-3 py-2.5 border-b border-white/[0.06] mb-1.5">
                 <p className="text-sm font-semibold text-white">{user.name}</p>
                 <p className="text-xs text-slate-500">{user.email}</p>
@@ -123,6 +124,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
               {[
                 { icon: UserCircle, label: 'Profile', to: '/settings' },
                 { icon: Settings, label: 'Settings', to: '/settings' },
+                ...(user.role === 'Admin' ? [{ icon: Gauge, label: 'Admin Panel', to: '/admin' }] : []),
               ].map((i) => (
                 <Link
                   key={i.label}
@@ -190,6 +192,7 @@ function NotificationRow({
 function GlobalSearch() {
   const { searchOpen, setSearchOpen } = useApp();
   const repos = useRepos().data ?? [];
+  const isAdmin = useAccount().role === 'Admin';
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -203,8 +206,9 @@ function GlobalSearch() {
 
   if (!searchOpen) return null;
 
+  const pages = [...navItems.map((n) => ({ ...n, type: 'Page' })), ...(isAdmin ? adminItems.map((n) => ({ ...n, type: 'Admin Panel' })) : [])];
   const pageMatches = query.length > 1
-    ? navItems.filter((n) => n.label.toLowerCase().includes(query.toLowerCase()))
+    ? pages.filter((n) => `${n.type} ${n.label}`.toLowerCase().includes(query.toLowerCase()))
     : [];
   const repoMatches = query.length > 1
     ? repos.filter((r) => r.name.toLowerCase().includes(query.toLowerCase()))
@@ -233,7 +237,7 @@ function GlobalSearch() {
             <p className="px-3 py-6 text-center text-xs text-slate-500">No results for “{query}”.</p>
           )}
           {pageMatches.map((p) => (
-            <SearchResult key={p.to} to={p.to} label={p.label} type="Page" onNavigate={() => setSearchOpen(false)} />
+            <SearchResult key={p.to} to={p.to} label={p.label} type={p.type} onNavigate={() => setSearchOpen(false)} />
           ))}
           {repoMatches.map((r) => (
             <SearchResult key={r.id} to={`/repositories/${r.id}`} label={r.name} type="Repository" onNavigate={() => setSearchOpen(false)} />

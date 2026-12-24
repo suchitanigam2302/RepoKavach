@@ -1,36 +1,22 @@
 import { Logo } from '@/components/common/Logo';
 import { Link, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard, ScanSearch, FolderGit2, History, Bug, FileBarChart,
-  GitBranch, ShieldCheck, Blocks, Users, Settings, PanelLeftClose, PanelLeftOpen,
-  Wrench, ScrollText, HelpCircle,
-} from 'lucide-react';
+import { ArrowLeft, Gauge, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useAccount } from '@/context/AuthContext';
 import { initialsOf } from '@/lib/format';
 import { motion } from 'framer-motion';
+import { adminItems, inAdminPanel, navItems } from './nav';
 
-export const navItems = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard },
-  { to: '/new-scan', label: 'New Scan', icon: ScanSearch },
-  { to: '/repositories', label: 'Repositories', icon: FolderGit2 },
-  { to: '/scan-history', label: 'Scan History', icon: History },
-  { to: '/vulnerabilities', label: 'Vulnerabilities', icon: Bug },
-  { to: '/remediation', label: 'Remediation Center', icon: Wrench },
-  { to: '/reports', label: 'Reports', icon: FileBarChart },
-  { to: '/pipeline', label: 'Security Pipeline', icon: GitBranch },
-  { to: '/policies', label: 'Policies', icon: ShieldCheck },
-  { to: '/integrations', label: 'Integrations', icon: Blocks },
-  { to: '/team', label: 'Team & Access', icon: Users },
-  { to: '/activity', label: 'Activity Log', icon: ScrollText },
-  { to: '/settings', label: 'Settings', icon: Settings },
-  { to: '/help', label: 'Help & Docs', icon: HelpCircle },
-];
+const adminLink = { to: '/admin', label: 'Admin Panel', icon: Gauge };
+const backLink = { to: '/', label: 'Back to app', icon: ArrowLeft };
 
 export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMobile: () => void }) {
   const { sidebarCollapsed, toggleSidebar } = useApp();
   const user = useAccount();
   const location = useLocation();
+  const isAdmin = user.role === 'Admin';
+  const adminPanel = isAdmin && inAdminPanel(location.pathname);
+  const items = adminPanel ? [backLink, ...adminItems] : isAdmin ? [...navItems, adminLink] : navItems;
 
   return (
     <>
@@ -47,13 +33,13 @@ export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; on
           {!sidebarCollapsed && (
             <div className="min-w-0">
               <p className="text-sm font-bold text-white tracking-wide">RepoKavach</p>
-              <p className="text-[10px] text-slate-500 leading-tight">Security Platform</p>
+              <p className="text-[10px] text-slate-500 leading-tight">{adminPanel ? 'Admin Panel' : 'Security Platform'}</p>
             </div>
           )}
         </div>
 
         <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-0.5">
-          {navItems.map((item) => {
+          {items.map((item) => {
             const active = location.pathname === item.to;
             const Icon = item.icon;
             return (
@@ -81,7 +67,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; on
 
         <div className="shrink-0 border-t border-white/[0.06] p-3">
           <div className={`flex items-center gap-3 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-pure shrink-0">
               {initialsOf(user.name)}
             </div>
             {!sidebarCollapsed && (

@@ -85,7 +85,7 @@ export default function Policies() {
                 <div className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${cm.color}`}>
                   <Icon className="w-5 h-5" />
                 </div>
-                <Toggle checked={p.enabled} disabled={!isAdmin || busy} onChange={() => toggle(p)} />
+                <Toggle label={`${p.name} enabled`} checked={p.enabled} disabled={!isAdmin || busy} onChange={() => toggle(p)} />
               </div>
               <h3 className="text-sm font-semibold text-white">{p.name}</h3>
               <p className="text-xs text-slate-400 mt-1.5 leading-relaxed flex-1">{p.description}</p>
@@ -131,11 +131,13 @@ export default function Policies() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Policy name</label>
-            <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" placeholder="e.g. Zero Critical Policy" />
+            <input aria-label="Policy name" maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" placeholder="e.g. Zero Critical Policy" />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Description</label>
             <textarea
+              aria-label="Description"
+              maxLength={500}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               className="input-field min-h-[72px] resize-none"
@@ -145,6 +147,7 @@ export default function Policies() {
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Category</label>
             <Select
+              label="Category"
               value={form.category}
               onChange={(v) => setForm({ ...form, category: v as Policy['category'] })}
               options={[
@@ -160,19 +163,20 @@ export default function Policies() {
               <input
                 type="number"
                 min={0}
+                aria-label="Maximum allowed critical findings"
                 value={form.maxCritical}
                 onChange={(e) => setForm({ ...form, maxCritical: e.target.value })}
                 className="input-field"
               />
               <label className="block text-xs font-medium text-slate-400 mt-4 mb-1.5">Maximum allowed high findings</label>
-              <input type="number" min={0} value={form.maxHigh} onChange={(e) => setForm({ ...form, maxHigh: e.target.value })} className="input-field" />
+              <input type="number" min={0} aria-label="Maximum allowed high findings" value={form.maxHigh} onChange={(e) => setForm({ ...form, maxHigh: e.target.value })} className="input-field" />
               <p className="text-xs text-slate-500 mt-1.5">Leave a field empty to set no limit.</p>
             </div>
           )}
           {form.category === 'compliance' && (
             <div>
               <label className="block text-xs font-medium text-slate-400 mb-1.5">Warn when an advisory has been public for more than (days)</label>
-              <input type="number" min={1} value={form.maxAgeDays} onChange={(e) => setForm({ ...form, maxAgeDays: e.target.value })} className="input-field" />
+              <input type="number" min={1} aria-label="Days an advisory may be public" value={form.maxAgeDays} onChange={(e) => setForm({ ...form, maxAgeDays: e.target.value })} className="input-field" />
             </div>
           )}
         </div>
