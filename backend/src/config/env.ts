@@ -16,6 +16,7 @@ const result = z
     JWT_ACCESS_SECRET: hexKey,
     ENCRYPTION_KEY: hexKey,
     SCANNER_DIR: z.string().default(''), // empty = this server does not run scans
+    SCANNER_IMAGE: z.string().default(''), // empty = scanners run directly on this computer
     SMTP_URL: z.string().default('') /* empty = print emails to the console */,
     MAIL_FROM: z.string().default('OSEC <no-reply@osec.local>'),
   })

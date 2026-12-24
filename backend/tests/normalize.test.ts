@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { finalize, fromGitleaks, fromSemgrep, fromTrivy } from '../src/scanners/normalize.js';
-import { run } from '../src/scanners/run.js';
+import { containerArgs, run } from '../src/scanners/run.js';
 import { relative } from '../src/scanners/tools.js';
 import { sendSummaries } from '../src/jobs/worker.js';
 import { User } from '../src/models/index.js';
@@ -50,6 +50,22 @@ describe('running tools', () => {
     const abort = new AbortController();
     setTimeout(() => abort.abort(), 200);
     await expect(run(process.execPath, args, { ...base, timeoutMs: 10_000, signal: abort.signal })).rejects.toThrow('Cancelled');
+  });
+});
+
+describe('containers', () => {
+  const root = path.resolve('tools', 'work', 'scan-1');
+  const base = { cwd: root, toolDir: path.resolve('tools'), tempDir: root, timeoutMs: 1000, signal: new AbortController().signal, image: 'img' };
+  const args = (command: string, network = false) => containerArgs('n', command, ['-o', path.join(root, 'out.json'), path.join(root, 'repo')], { ...base, network });
+  it('are locked down and see only the scan folder', () => {
+    const line = args('semgrep').join(' ');
+    for (const part of ['--network none', '--read-only', '--cap-drop ALL', 'no-new-privileges', '--memory 1700m', 'target=/work/repo,readonly']) expect(line).toContain(part);
+    expect(line).toMatch(/img timeout -k 5 11 semgrep -o \/work\/out\.json \/work\/repo$/);
+    expect(line).not.toMatch(/JWT|ENCRYPTION|MONGO|docker\.sock/);
+    expect(args('git', true).join(' ')).toContain('--network bridge');
+  });
+  it('report paths relative to the repository', () => {
+    expect(relative({ root, repo: path.join(root, 'repo'), image: 'img' }, '/work/repo/src/a.js')).toBe('src/a.js');
   });
 });
 

@@ -1,5 +1,5 @@
 // Browser check of sign-in, settings and team. Needs the app running.
-// Usage: node e2e/auth.mjs <backend log file> <screenshot folder>
+// Usage: node e2e/auth.mjs <backend log file, or http://localhost:8025> <screenshot folder>
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
@@ -24,6 +24,15 @@ async function newPage() {
 const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
 async function mailedLink(to, path) {
   for (let i = 0; i < 50; i++) {
+    if (logFile.startsWith('http')) {
+      const { messages } = await (await fetch(`${logFile}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`)).json();
+      for (const { ID } of messages) {
+        const link = (await (await fetch(`${logFile}/api/v1/message/${ID}`)).json()).Text.match(/http\S+#\S+/)?.[0];
+        if (link?.includes(path)) return link;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+      continue;
+    }
     const mail = fs.readFileSync(logFile, 'utf8').split('--- Email to ').filter((m) => m.startsWith(to) && m.includes(path)).at(-1);
     if (mail) return mail.match(/http\S+#\S+/)[0];
     await new Promise((r) => setTimeout(r, 100));

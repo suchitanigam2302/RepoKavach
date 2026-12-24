@@ -39,6 +39,7 @@ export default function NewScan() {
   const { timezone } = useAccount().preferences;
   const repos = useRepos();
   const { busy, act } = useAction();
+  const engine = useApi<{ isolated: boolean }>('/scans/engine').data;
   const [url, setUrl] = useState(preset ? `https://github.com/${preset}` : '');
   const [phase, setPhase] = useState<Phase>('idle');
   const [info, setInfo] = useState<RepoInfo | null>(null);
@@ -249,7 +250,7 @@ export default function NewScan() {
             <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
             <p className="text-xs text-slate-400">
               OSEC downloads the code to a temporary folder on this server, reads it without running it, then deletes it.
-              Scan only repositories you trust.{' '}
+              {engine?.isolated ? 'Each scanner runs in its own locked container without internet access.' : 'Scan only repositories you trust.'}{' '}
               <Link to="/policies" className="text-blue-400 hover:underline inline-flex items-center">
                 Review scan policies <ChevronRight className="w-3 h-3" />
               </Link>

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Types } from 'mongoose';
+import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { Finding, Policy, Repository, Scan } from '../models/index.js';
 import { finalize, type RawFinding } from '../scanners/normalize.js';
@@ -29,7 +30,7 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
 
   await mkdir(path.join(toolDir, 'work'), { recursive: true });
   const root = await mkdtemp(path.join(toolDir, 'work', 'scan-'));
-  const ws: Workspace = { toolDir, root, repo: path.join(root, 'repo'), temp: path.join(root, 'tmp'), signal };
+  const ws: Workspace = { image: env.SCANNER_IMAGE, toolDir, root, repo: path.join(root, 'repo'), temp: path.join(root, 'tmp'), signal };
   await mkdir(ws.temp);
 
   const setStage = (key: StageKey, values: Record<string, unknown>) =>

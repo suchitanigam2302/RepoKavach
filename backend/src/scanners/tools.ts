@@ -3,17 +3,18 @@ import path from 'node:path';
 import { fromBandit, fromGitleaks, fromSemgrep, fromTrivy, type RawFinding } from './normalize.js';
 import { run, type RunOptions } from './run.js';
 
-export interface Workspace { toolDir: string; root: string; repo: string; temp: string; signal: AbortSignal }
+export interface Workspace { image?: string; toolDir: string; root: string; repo: string; temp: string; signal: AbortSignal }
 export interface ToolResult { findings: RawFinding[]; log: string }
 
 const MINUTE = 60_000;
 const MAX_REPORT_BYTES = 100 * 1024 * 1024;
-const exe = (ws: Workspace, ...parts: string[]) => path.join(ws.toolDir, ...parts) + (process.platform === 'win32' ? '.exe' : '');
+const exe = (ws: Workspace, ...parts: string[]) => ws.image ? parts.at(-1)! : path.join(ws.toolDir, ...parts) + (process.platform === 'win32' ? '.exe' : '');
 // The working folder is never the repository, so tools do not pick up settings files from it.
-const options = (ws: Workspace, minutes: number): RunOptions => ({ cwd: ws.root, timeoutMs: minutes * MINUTE, signal: ws.signal, toolDir: ws.toolDir, tempDir: ws.temp });
+const options = (ws: Workspace, minutes: number): RunOptions => ({ cwd: ws.root, timeoutMs: minutes * MINUTE, signal: ws.signal, toolDir: ws.toolDir, tempDir: ws.temp, image: ws.image });
 
 /** Makes a tool's path relative to the repository. */
-export function relative(ws: Pick<Workspace, 'root' | 'repo'>, file: string): string {
+export function relative(ws: Pick<Workspace, 'root' | 'repo' | 'image'>, file: string): string {
+  if (ws.image) return path.posix.relative('/work/repo', path.posix.resolve('/work', file));
   return path.relative(ws.repo, path.resolve(ws.root, file)).replaceAll('\\', '/');
 }
 
@@ -70,7 +71,7 @@ const prepareTrivy = (ws: Workspace) => Promise.all([writeFile(path.join(ws.root
 export async function trivyDependencies(ws: Workspace): Promise<ToolResult> {
   await prepareTrivy(ws);
   // Trivy downloads new advisories itself, at most once a day.
-  const update = await run(trivyExe(ws), ['fs', '--cache-dir', path.join(ws.toolDir, 'trivy-cache'), '--config', path.join(ws.root, 'trivy.yaml'), '--download-db-only', '--quiet'], options(ws, 10));
+  const update = await run(trivyExe(ws), ['fs', '--cache-dir', path.join(ws.toolDir, 'trivy-cache'), '--config', path.join(ws.root, 'trivy.yaml'), '--download-db-only', '--quiet'], { ...options(ws, 10), network: true });
   if (update.code !== 0) throw new Error(`The advisory database could not be updated. ${update.log.trim().slice(-300)}`);
   const report = path.join(ws.root, 'trivy-deps.json');
   const { data, log } = await runTool<Parameters<typeof fromTrivy>[0]>(ws, 'Trivy', trivyExe(ws), [
@@ -82,17 +83,16 @@ export async function trivyDependencies(ws: Workspace): Promise<ToolResult> {
 export async function trivyConfig(ws: Workspace): Promise<ToolResult> {
   await prepareTrivy(ws);
   const report = path.join(ws.root, 'trivy-config.json');
-  const { data, log } = await runTool<Parameters<typeof fromTrivy>[0]>(ws, 'Trivy', trivyExe(ws), ['config', ...trivyArgs(ws, report).filter((a) => a !== '--offline-scan'), '--tf-exclude-downloaded-modules', ws.repo], report, 10);
+  const { data, log } = await runTool<Parameters<typeof fromTrivy>[0]>(ws, 'Trivy', trivyExe(ws), ['config', ...trivyArgs(ws, report).filter((a) => a !== '--offline-scan'), '--tf-exclude-downloaded-modules', '--skip-check-update', ws.repo], report, 10);
   return { findings: fromTrivy(data), log };
 }
-
-const NULL_FILE = process.platform === 'win32' ? 'NUL' : '/dev/null';
 
 /** Downloads one commit of one branch. No hooks, submodules, symlinks or stored credentials. */
 export async function cloneRepo(ws: Workspace, owner: string, name: string, branch: string) {
   const git = (args: string[], minutes: number) => run('git', args, {
     ...options(ws, minutes),
-    env: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: NULL_FILE, GIT_LFS_SKIP_SMUDGE: '1', GIT_ALLOW_PROTOCOL: 'https' },
+    network: minutes > 1, // only the download itself
+    env: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' && !ws.image ? 'NUL' : '/dev/null', GIT_LFS_SKIP_SMUDGE: '1', GIT_ALLOW_PROTOCOL: 'https' },
   });
   const url = `https://github.com/${owner}/${name}.git`;
   const { code, log } = await git([

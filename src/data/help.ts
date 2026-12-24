@@ -31,7 +31,7 @@ export const helpArticles: HelpArticle[] = [
 
 export const faqs: { q: string; a: string }[] = [
   { q: 'Does OSEC store my source code?', a: 'No. The code is downloaded to a temporary folder on the OSEC server, read by the scanners and deleted when the scan ends. Findings are kept, including file names and line numbers. Secret values are never stored.' },
-  { q: 'Does OSEC run my code?', a: 'No. The scanners only read files. At the moment they run directly on the OSEC server instead of in an isolated container, so scan only repositories you trust.' },
+  { q: 'Does OSEC run my code?', a: 'No. The scanners only read files. They run in locked containers without internet access, or directly on the server if it was set up without Docker. The New Scan page tells you which applies; without Docker, scan only repositories you trust.' },
   { q: 'Can I scan private repositories?', a: 'Not yet. Only public GitHub repositories are supported for now.' },
   { q: 'How do I ignore a finding that is not relevant?', a: 'Open it on the Vulnerabilities page, choose Ignore Finding and give a reason. Ignored findings no longer affect scores or policies, but stay visible.' },
   { q: 'Who can do what?', a: 'Admins manage policies, integrations and the team. Developers connect repositories, run scans, create reports and update findings. Viewers can only look.' },

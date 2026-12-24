@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Types } from 'mongoose';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { Finding, Job, Repository, Scan } from '../models/index.js';
 import { scanModules } from '../models/shared.js';
@@ -48,6 +49,10 @@ async function find(workspace: Types.ObjectId, query: unknown, limitOverride?: n
 
 scans.get('/', async (req, res) => {
   res.json(await find(req.auth!.workspace, req.query));
+});
+
+scans.get('/engine', (_req, res) => {
+  res.json({ isolated: Boolean(env.SCANNER_IMAGE) });
 });
 
 scans.get('/export', async (req, res) => {
