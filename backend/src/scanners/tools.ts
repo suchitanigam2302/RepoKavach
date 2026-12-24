@@ -1,16 +1,39 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { access, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fromBandit, fromGitleaks, fromSemgrep, fromTrivy, type RawFinding } from './normalize.js';
+import { findImage } from './docker.js';
+import { fromBandit, fromGitleaks, fromSemgrep, fromTrivy, fromTrivyImage, type RawFinding } from './normalize.js';
 import { run, type RunOptions } from './run.js';
 
-export interface Workspace { image?: string; toolDir: string; root: string; repo: string; temp: string; signal: AbortSignal }
-export interface ToolResult { findings: RawFinding[]; log: string }
+export interface Workspace { image?: string; toolDir: string; root: string; repo: string; temp: string; signal: AbortSignal;
+  /** Reads the repository on GitHub. Used only for the download, and undefined for a public repository. */
+  token?: string;
+}
+/** `note` is shown with the result of the stage. */
+export interface ToolResult { findings: RawFinding[]; log: string; note?: string }
 
 const MINUTE = 60_000;
 const MAX_REPORT_BYTES = 100 * 1024 * 1024;
 const exe = (ws: Workspace, ...parts: string[]) => ws.image ? parts.at(-1)! : path.join(ws.toolDir, ...parts) + (process.platform === 'win32' ? '.exe' : '');
 // The working folder is never the repository, so tools do not pick up settings files from it.
 const options = (ws: Workspace, minutes: number): RunOptions => ({ cwd: ws.root, timeoutMs: minutes * MINUTE, signal: ws.signal, toolDir: ws.toolDir, tempDir: ws.temp, image: ws.image });
+
+/** Checks that the scanners can be started, without starting one. Returns what is wrong, or null. */
+export async function checkTools(toolDir: string, image: string): Promise<string | null> {
+  const exists = (file: string) => access(file).then(() => true, () => false);
+  if (!(await exists(path.join(toolDir, 'rules', 'default.yaml')))) return 'The Semgrep rules are missing from the scanner folder.';
+  if (image) {
+    try {
+      const { code, log } = await run('docker', ['image', 'inspect', '--format', 'ok', image], { cwd: toolDir, timeoutMs: 8000, signal: new AbortController().signal, toolDir, tempDir: tmpdir() });
+      if (code === 0) return null;
+      return /no such image/i.test(log) ? 'The scanner image has not been built on this server.' : 'Docker is not running, so scans cannot start.';
+    } catch { return 'Docker did not answer, so scans cannot start.'; }
+  }
+  const ws = { toolDir } as Workspace;
+  const tools = { Semgrep: exe(ws, 'py', 'Scripts', 'semgrep'), Bandit: exe(ws, 'py', 'Scripts', 'bandit'), Gitleaks: exe(ws, 'gitleaks', 'gitleaks'), Trivy: trivyExe(ws) };
+  const missing = (await Promise.all(Object.entries(tools).map(async ([name, file]) => ((await exists(file)) ? [] : [name])))).flat();
+  return missing.length ? `Not installed: ${missing.join(', ')}.` : null;
+}
 
 /** Makes a tool's path relative to the repository. */
 export function relative(ws: Pick<Workspace, 'root' | 'repo' | 'image'>, file: string): string {
@@ -68,11 +91,15 @@ const trivyArgs = (ws: Workspace, report: string) => [
 const trivyExe = (ws: Workspace) => exe(ws, 'trivy', 'trivy');
 const prepareTrivy = (ws: Workspace) => Promise.all([writeFile(path.join(ws.root, 'trivy.yaml'), '{}\n'), writeFile(path.join(ws.root, 'trivyignore'), '')]);
 
-export async function trivyDependencies(ws: Workspace): Promise<ToolResult> {
-  await prepareTrivy(ws);
+async function updateAdvisories(ws: Workspace) {
   // Trivy downloads new advisories itself, at most once a day.
   const update = await run(trivyExe(ws), ['fs', '--cache-dir', path.join(ws.toolDir, 'trivy-cache'), '--config', path.join(ws.root, 'trivy.yaml'), '--download-db-only', '--quiet'], { ...options(ws, 10), network: true });
   if (update.code !== 0) throw new Error(`The advisory database could not be updated. ${update.log.trim().slice(-300)}`);
+}
+
+export async function trivyDependencies(ws: Workspace): Promise<ToolResult> {
+  await prepareTrivy(ws);
+  await updateAdvisories(ws);
   const report = path.join(ws.root, 'trivy-deps.json');
   const { data, log } = await runTool<Parameters<typeof fromTrivy>[0]>(ws, 'Trivy', trivyExe(ws), [
     'fs', ...trivyArgs(ws, report), '--skip-db-update', '--scanners', 'vuln', '--skip-files', '**/*.jar', ws.repo,
@@ -87,19 +114,60 @@ export async function trivyConfig(ws: Workspace): Promise<ToolResult> {
   return { findings: fromTrivy(data), log };
 }
 
-/** Downloads one commit of one branch. No hooks, submodules, symlinks or stored credentials. */
-export async function cloneRepo(ws: Workspace, owner: string, name: string, branch: string) {
+const MAX_IMAGE_BYTES = 3e9;
+
+/** Checks the packages inside a local image. The image is copied to a file and read from there: Trivy gets no access to Docker, and the image is never started. */
+export async function trivyImage(ws: Workspace, name: string, commit: string): Promise<ToolResult> {
+  const image = await findImage(name).catch((err: Error) => { throw new Error(`The image ${name} could not be read. ${err.message}`); });
+  if (!image) throw new Error(`The image ${name} is not on this server. Build or pull it, then scan again.`);
+  if (image.size > MAX_IMAGE_BYTES) throw new Error(`The image ${name} is larger than the 3 GB limit.`);
+  await prepareTrivy(ws);
+  await updateAdvisories(ws);
+  const file = path.join(ws.root, 'image.tar');
+  const report = path.join(ws.root, 'trivy-image.json');
+  try {
+    // By id, so that a rebuild in the meantime cannot change what is scanned.
+    const saved = await run('docker', ['image', 'save', '--output', file, image.id], { ...options(ws, 10), image: undefined });
+    if (saved.code !== 0) throw new Error(`The image ${name} could not be copied. ${saved.log.trim().slice(-300)}`);
+    const { data, log } = await runTool<Parameters<typeof fromTrivyImage>[0]>(ws, 'Trivy', trivyExe(ws), [
+      'image', '--input', file, ...trivyArgs(ws, report), '--skip-db-update', '--skip-java-db-update', '--scanners', 'vuln', ...['jar', 'war', 'ear', 'par'].flatMap((type) => ['--skip-files', `**/*.${type}`]),
+    ], report, 15);
+    const built = image.revision === null ? 'The image does not say which commit it was built from.'
+      : image.revision === commit ? 'Built from this commit.' : `Built from another commit (${image.revision.slice(0, 7)}), so it may not contain this change.`;
+    return { findings: fromTrivyImage(data, name), log: `${log}\nImage ${name}, ${image.id}\nJava archives are not checked.`, note: `${name}, ${image.id.replace('sha256:', '').slice(0, 12)}. ${built}` };
+  } finally {
+    await rm(file, { force: true }).catch(() => {}); // the whole folder is deleted after the scan
+  }
+}
+
+/** Downloads one commit: the given one, or the newest of the branch. No hooks, submodules, symlinks or stored credentials. */
+export async function cloneRepo(ws: Workspace, owner: string, name: string, branch: string, commit?: string | null) {
+  const slot = ws.image ? 1 : 0; // the container uses the first setting itself, see containerArgs
+  const header = ws.token && `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${ws.token}`).toString('base64')}`;
   const git = (args: string[], minutes: number) => run('git', args, {
     ...options(ws, minutes),
     network: minutes > 1, // only the download itself
-    env: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' && !ws.image ? 'NUL' : '/dev/null', GIT_LFS_SKIP_SMUDGE: '1', GIT_ALLOW_PROTOCOL: 'https' },
+    // Never in the address or the arguments: those end up in logs, error messages and .git/config.
+    ...(header && minutes > 1 && { secretEnv: { [`GIT_CONFIG_VALUE_${slot}`]: header } }),
+    env: {
+      ...(header && minutes > 1 && { GIT_CONFIG_COUNT: String(slot + 1), [`GIT_CONFIG_KEY_${slot}`]: 'http.https://github.com/.extraheader' }),
+      GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' && !ws.image ? 'NUL' : '/dev/null', GIT_LFS_SKIP_SMUDGE: '1', GIT_ALLOW_PROTOCOL: 'https',
+    },
   });
   const url = `https://github.com/${owner}/${name}.git`;
-  const { code, log } = await git([
-    'clone', '--quiet', '--depth', '1', '--single-branch', '--no-tags', '--no-recurse-submodules', '--template=',
-    '-c', 'core.symlinks=false', '-c', 'core.longpaths=true', '-c', 'credential.helper=', `--branch=${branch}`, '--', url, ws.repo,
-  ], 5);
-  if (code !== 0) throw new Error(`The repository could not be downloaded. ${log.trim().slice(-300)}`);
-  const head = await git(['-C', ws.repo, 'rev-parse', 'HEAD'], 1);
-  return head.log.trim();
+  const safe = ['-c', 'core.symlinks=false', '-c', 'core.longpaths=true', '-c', 'credential.helper=', ...(header ? ['-c', 'http.followRedirects=false'] : [])];
+  const steps: [string[], number][] = commit
+    ? [
+        [['init', '--quiet', '--template=', '--', ws.repo], 1],
+        [[...safe, '-C', ws.repo, 'fetch', '--quiet', '--depth', '1', '--no-tags', '--no-recurse-submodules', '--', url, commit], 5],
+        [[...safe, '-C', ws.repo, 'checkout', '--quiet', '--detach', 'FETCH_HEAD'], 1],
+      ]
+    : [[['clone', '--quiet', '--depth', '1', '--single-branch', '--no-tags', '--no-recurse-submodules', '--template=', ...safe, `--branch=${branch}`, '--', url, ws.repo], 5]];
+  for (const [args, minutes] of steps) {
+    const { code, log } = await git(args, minutes);
+    if (code !== 0) throw new Error(`The repository could not be downloaded. ${log.trim().slice(-300)}`);
+  }
+  const head = (await git(['-C', ws.repo, 'rev-parse', 'HEAD'], 1)).log.trim();
+  if (commit && head !== commit) throw new Error('GitHub returned a different commit than the one to scan.');
+  return head;
 }

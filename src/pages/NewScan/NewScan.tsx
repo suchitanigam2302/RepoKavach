@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   GitBranch, ShieldCheck, Bug, Lock, FileSearch, CheckCircle2, XCircle,
-  Play, RotateCcw, FolderGit2, ChevronRight,
+  Play, RotateCcw, FolderGit2, ChevronRight, Container,
 } from 'lucide-react';
 import { PageHeader, Spinner, StatusBadge } from '@/components/common/ui';
 import { Select, Toggle } from '@/components/common/controls';
@@ -24,12 +24,13 @@ const scanOptions: { id: ScanModule; label: string; description: string; icon: t
   { id: 'sca', label: 'Dependency Scan (SCA)', description: 'Check third-party packages against advisories.', icon: Bug },
   { id: 'secrets', label: 'Secrets Detection', description: 'Detect hardcoded keys, tokens and credentials.', icon: Lock },
   { id: 'iac', label: 'Infrastructure as Code', description: 'Check Dockerfiles, Terraform and Kubernetes files.', icon: GitBranch },
+  { id: 'image', label: 'Container Image', description: 'An admin can link a Docker image on the repository page.', icon: Container },
 ];
 
 const profiles: Record<string, ScanModule[]> = {
   quick: ['sast'],
   standard: ['sast', 'sca', 'secrets'],
-  deep: ['sast', 'sca', 'secrets', 'iac'],
+  deep: ['sast', 'sca', 'secrets', 'iac', 'image'],
 };
 
 export default function NewScan() {
@@ -50,7 +51,10 @@ export default function NewScan() {
   const { data: scan, reload } = useApi<ScanDetail>(scanId && `/scans/${scanId}`, (s) => (s.finishedAt ? null : 1500));
 
   const urlValid = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(url.trim());
-  const profile = Object.keys(profiles).find((p) => profiles[p].length === modules.length && profiles[p].every((m) => modules.includes(m))) ?? 'custom';
+  const image = phase === 'validated' ? repos.data?.find((r) => r.owner === info?.owner && r.name === info?.name)?.image : null;
+  const fitting = (list: ScanModule[]) => list.filter((m) => m !== 'image' || image); // only repositories with a linked image have it
+  const chosen = fitting(modules);
+  const profile = Object.keys(profiles).find((p) => fitting(profiles[p]).length === chosen.length && fitting(profiles[p]).every((m) => chosen.includes(m))) ?? 'custom';
 
   const validate = async () => {
     setPhase('validating');
@@ -66,7 +70,7 @@ export default function NewScan() {
   };
 
   const startScan = () => act(async () => {
-    const { data } = await api.post<Scan>('/scans', { url, branch, modules });
+    const { data } = await api.post<Scan>('/scans', { url, branch, modules: chosen });
     setScanId(data.id);
     await repos.reload();
   });
@@ -223,10 +227,12 @@ export default function NewScan() {
                     <Icon className="w-4 h-4 text-slate-400 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-white">{o.label}</p>
-                      <p className="text-xs text-slate-500">{o.description}</p>
+                      <p className="text-xs text-slate-500 break-words">{o.id === 'image' && image ? `Check the packages in ${image}.` : o.description}</p>
                     </div>
                     <Toggle
-                      checked={modules.includes(o.id)}
+                      label={o.label}
+                      disabled={o.id === 'image' && !image}
+                      checked={chosen.includes(o.id)}
                       onChange={(v) => setModules((prev) => (v ? [...prev, o.id] : prev.filter((m) => m !== o.id)))}
                     />
                   </div>
@@ -239,7 +245,7 @@ export default function NewScan() {
             <Link to="/repositories" className="btn-secondary">Cancel</Link>
             <button
               onClick={startScan}
-              disabled={phase !== 'validated' || !branch || modules.length === 0 || busy}
+              disabled={phase !== 'validated' || !branch || chosen.length === 0 || busy}
               className="btn-primary"
             >
               <Play className="w-4 h-4" /> Start Scan

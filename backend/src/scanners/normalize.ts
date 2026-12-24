@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { severities } from '../models/shared.js';
 
 export interface RawFinding {
-  scanner: 'semgrep' | 'bandit' | 'gitleaks' | 'trivy';
+  scanner: 'semgrep' | 'bandit' | 'gitleaks' | 'trivy' | 'trivy-image';
   ruleId: string; title: string; description: string; severity: (typeof severities)[number];
   cve?: string; cwe?: string; file: string; line?: number; publishedAt?: Date;
   /** Identifies the issue inside its file, so it is recognised after lines move. */
@@ -16,7 +16,7 @@ export type Finding = RawFinding & { fingerprint: string };
 interface SemgrepReport { results: { check_id: string; path: string; start: { line: number }; extra: { message: string; severity: string; fix?: string; metadata?: { cwe?: string | string[]; impact?: string; likelihood?: string; references?: string[] } } }[]; errors: { level: string; message: string }[] }
 interface BanditReport { results: { filename: string; line_number: number; issue_text: string; issue_severity: string; issue_confidence: string; issue_cwe?: { id?: number }; test_id: string; test_name: string; more_info: string }[] }
 type GitleaksReport = { RuleID: string; Description: string; File: string; StartLine: number }[];
-interface TrivyReport { Results?: { Target: string;
+interface TrivyReport { Results?: { Target: string; Class?: string;
   Vulnerabilities?: { VulnerabilityID: string; PkgName: string; InstalledVersion: string; FixedVersion?: string; Title?: string; Description?: string; Severity: string; CweIDs?: string[]; PublishedDate?: string; PrimaryURL?: string }[];
   Misconfigurations?: { ID: string; Title: string; Description: string; Message: string; Resolution?: string; Severity: string; PrimaryURL?: string; CauseMetadata?: { StartLine?: number } }[] }[] }
 
@@ -24,7 +24,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const firstSentence = (text: string) => clip(text.replace(/\s+/g, ' ').split(/(?<=\.)\s/)[0]!.trim(), 160);
 const cweId = (value?: string) => /CWE-\d+/.exec(value ?? '')?.[0];
 const humanize = (id: string) => { const words = id.split('.').at(-1)!.replaceAll('-', ' ').replaceAll('_', ' '); return words[0]!.toUpperCase() + words.slice(1); };
-const rescan: RawFinding['steps'][number] = { instruction: 'Run a new RepoKavach scan. The finding closes itself once it is no longer detected.' };
+const rescan: RawFinding['steps'][number] = { instruction: 'Run a new RepoKavach scan to confirm that the finding is gone.' };
 const isLevel = (v: string): v is 'critical' | 'high' | 'medium' | 'low' => ['critical', 'high', 'medium', 'low'].includes(v);
 const level = (value: string) => { const v = value.toLowerCase(); return isLevel(v) ? v : 'low'; };
 
@@ -89,6 +89,15 @@ export const fromTrivy = (report: TrivyReport): RawFinding[] => (report.Results 
     steps: [{ instruction: m.Resolution || m.Message }, ...(m.PrimaryURL ? [{ instruction: `Background: ${m.PrimaryURL}` }] : []), rescan],
   })),
 ]);
+
+/** Packages inside a container image. Neither the tag nor the system version is part of the place, so a rebuilt image keeps its findings. */
+export const fromTrivyImage = (report: TrivyReport, image: string): RawFinding[] => (report.Results ?? []).flatMap((result) => {
+  const place = `image://${image.replace(/:[^/:]+$/, '')}`;
+  return fromTrivy({ Results: [{ ...result, Target: result.Class === 'os-pkgs' ? place : `${place}/${result.Target}` }] }).map((f): RawFinding => ({
+    ...f, scanner: 'trivy-image',
+    steps: [...f.steps.slice(0, -2), { instruction: 'Update the base image or the package in the Dockerfile, rebuild the image and replace the running containers.' }, rescan],
+  }));
+});
 
 /** Adds a stable fingerprint and removes the same issue reported twice. */
 export function finalize(raw: RawFinding[], lineText: (file: string, line: number) => string): Finding[] {

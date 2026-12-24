@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { limitByUser, requireAuth, requireRole } from '../middleware/auth.js';
 import { Integration } from '../models/index.js';
 import { logActivity } from '../services/activity.js';
-import { secretFields, settingsSchemas, testIntegration, type Kind } from '../services/integrations.js';
-import { decrypt, encrypt } from '../utils/crypto.js';
+import { isDockerKey, savedSecrets, secretFields, settingsSchemas, testIntegration, type Kind } from '../services/integrations.js';
+import { encrypt } from '../utils/crypto.js';
 import { notFound } from '../utils/errors.js';
 import { parse } from '../utils/validate.js';
 
@@ -23,14 +23,19 @@ integrations.get('/', async (req, res) => {
   }));
 });
 
+const limitKeys = limitByUser();
+integrations.put('/docker', admin, limitKeys); // nobody may guess the access key
+
 integrations.put('/:kind', admin, async (req, res) => {
   const { kind } = parse(params, req.params);
   const { workspace, user } = req.auth!;
   const existing = await Integration.findOne({ workspace, kind }).select('+secrets').lean();
-  const known: Record<string, string> = existing?.secrets ? JSON.parse(decrypt(existing.secrets)) : {};
-  // A secret left blank keeps its stored value.
   const entered = Object.fromEntries(Object.entries(parse(z.record(z.string().max(50), z.string().max(1000)), req.body)).filter(([, v]) => v.trim()));
+  // A secret left blank keeps its stored value, but is never sent to another site than the one it was entered for.
+  const moved = entered.site !== undefined && entered.site.trim().toLowerCase() !== existing?.settings?.site;
+  const known = moved ? {} : savedSecrets(existing?.secrets);
   const values = parse(settingsSchemas[kind], { ...known, ...entered }) as Record<string, string>;
+  if (kind === 'docker' && !isDockerKey(values.accessKey)) await logActivity(workspace, user, { type: 'integration', action: 'tried to connect integration with a wrong key', target: kind });
   await testIntegration(kind, values);
   const pick = (secret: boolean) => Object.fromEntries(Object.entries(values).filter(([key]) => secretFields[kind].includes(key) === secret));
   await Integration.updateOne({ workspace, kind }, { $set: { connected: true, settings: pick(false), secrets: encrypt(JSON.stringify(pick(true))) } }, { upsert: true });
