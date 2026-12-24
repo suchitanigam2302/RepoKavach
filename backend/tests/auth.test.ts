@@ -139,7 +139,7 @@ describe('team and roles', () => {
     const dev = await join(admin, 'Developer');
     expect(dev.user).toMatchObject({ role: 'Developer', workspace: admin.user.workspace });
     await request(app).post(url('/auth/invite/accept')).send({ token: linkToken(dev.email), name: 'x', password }).expect(400);
-    expect(await Activity.countDocuments({ workspace: admin.user.workspace.id })).toBe(2);
+    expect(await Activity.countDocuments({ workspace: admin.user.workspace.id, type: 'team' })).toBe(2);
   });
 
   it('lets only admins manage the team', async () => {

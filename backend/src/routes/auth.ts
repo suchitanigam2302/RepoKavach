@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 import { limitByAccount, limitByAddress } from '../middleware/auth.js';
 import { Invite, Membership, PasswordReset, Session, User, Workspace } from '../models/index.js';
 import { describeAccount, isDuplicate } from '../services/accounts.js';
-import { logActivity } from '../services/activity.js';
+import { logActivity, logSecurity } from '../services/activity.js';
 import { sendMail } from '../services/mailer.js';
 import { endSession, refreshSession, startSession } from '../services/sessions.js';
 import { consumeTwoFactorCode } from '../services/twoFactor.js';
@@ -38,17 +38,26 @@ auth.post('/register', async (req, res) => {
     throw err;
   }
   const accessToken = await startSession(req, res, userId, workspace._id);
+  await logSecurity(req, userId, 'sign-in', 'success', 'created the workspace and signed in with', 'a password', workspace._id);
   res.status(201).json({ accessToken, user: await describeAccount(userId, workspace._id) });
 });
 
 auth.post('/login', limitByAccount(), async (req, res) => {
   const body = parse(z.object({ email, password, code: z.string().trim().max(32).optional() }), req.body);
   const user = await User.findOne({ email: body.email }).select('+passwordHash');
-  if (!(await verifyPassword(body.password, user?.passwordHash)) || !user) throw unauthorized('Incorrect email or password.');
+  if (!(await verifyPassword(body.password, user?.passwordHash)) || !user) {
+    void logSecurity(req, user?._id, 'sign-in', 'failure', 'failed to sign in:', 'wrong password'); // not awaited: the answer takes equally long for unknown accounts
+    throw unauthorized('Incorrect email or password.');
+  }
+  let second: Awaited<ReturnType<typeof consumeTwoFactorCode>> = null;
 
   if (user.twoFactor?.enabled) {
     if (!body.code) throw new ApiError(401, 'two_factor_required', 'Enter the code from your authenticator app.');
-    if (!(await consumeTwoFactorCode(user._id, body.code))) throw new ApiError(401, 'two_factor_invalid', 'That code is not valid or was already used.');
+    second = await consumeTwoFactorCode(user._id, body.code);
+    if (!second) {
+      await logSecurity(req, user._id, 'sign-in', 'failure', 'failed to sign in:', 'wrong two-factor code');
+      throw new ApiError(401, 'two_factor_invalid', 'That code is not valid or was already used.');
+    }
   }
   const membership = await Membership.findOne({ user: user._id });
   if (!membership) throw forbidden('Your account is not part of a workspace. Ask an admin to invite you.');
@@ -56,6 +65,8 @@ auth.post('/login', limitByAccount(), async (req, res) => {
   const device = (req.get('user-agent') ?? '').slice(0, 300);
   const alert = user.preferences?.sessionAlerts && !(await Session.exists({ user: user._id, userAgent: device }));
   const accessToken = await startSession(req, res, user._id, membership.workspace);
+  if (second === 'recovery') await logSecurity(req, user._id, 'recovery-code', 'success', 'used a recovery code to', 'sign in', membership.workspace);
+  await logSecurity(req, user._id, 'sign-in', 'success', 'signed in with', second === 'recovery' ? 'a password and a recovery code' : second ? 'a password and an authenticator code' : 'a password', membership.workspace);
   if (alert) {
     void sendMail({
       to: user.email, subject: 'New sign-in to RepoKavach',
@@ -83,6 +94,7 @@ auth.post('/forgot', limitByAccount(), async (req, res) => {
   const value = randomToken();
   await PasswordReset.deleteMany({ user: user._id });
   await PasswordReset.create({ user: user._id, tokenHash: hashToken(value), expiresAt: new Date(Date.now() + 60 * 60_000) });
+  await logSecurity(req, user._id, 'password-reset-request', 'success', 'requested a link to reset', 'their password');
   await sendMail({
     to: user.email, subject: 'Reset your RepoKavach password',
     text: `Use this link within one hour to choose a new password:\n${env.APP_URL}/reset-password#${value}\n\nIf you did not ask for this, ignore this email.`,
@@ -92,9 +104,13 @@ auth.post('/forgot', limitByAccount(), async (req, res) => {
 auth.post('/reset', async (req, res) => {
   const body = parse(z.object({ token, password: newPassword }), req.body);
   const reset = await PasswordReset.findOneAndDelete({ tokenHash: hashToken(body.token), expiresAt: { $gt: new Date() } });
-  if (!reset) throw badRequest('This reset link has expired or was already used.');
+  if (!reset) {
+    await logSecurity(req, null, 'password-reset', 'failure', '', '');
+    throw badRequest('This reset link has expired or was already used.');
+  }
   await User.updateOne({ _id: reset.user }, { passwordHash: await hashPassword(body.password), passwordChangedAt: new Date() });
   await Session.deleteMany({ user: reset.user });
+  await logSecurity(req, reset.user, 'password-reset', 'success', 'reset their password with', 'an emailed link');
   res.status(204).end();
 });
 
@@ -117,6 +133,7 @@ auth.post('/invite/accept', async (req, res) => {
   let user = await User.findOne({ email: invite.email }).select('+passwordHash');
   if (user) {
     if (!(await verifyPassword(body.password, user.passwordHash))) {
+      await logSecurity(req, user._id, 'sign-in', 'failure', 'failed to accept an invitation:', 'wrong password', invite.workspace);
       throw badRequest('You already have a RepoKavach account. Enter its current password.');
     }
     if (user.twoFactor?.enabled && !(body.code && (await consumeTwoFactorCode(user._id, body.code)))) {
@@ -132,5 +149,6 @@ auth.post('/invite/accept', async (req, res) => {
   await Membership.create({ workspace: invite.workspace, user: user._id, role: invite.role });
   await logActivity(invite.workspace, user._id, { type: 'team', action: 'joined the workspace as', target: invite.role });
   const accessToken = await startSession(req, res, user._id, invite.workspace);
+  await logSecurity(req, user._id, 'sign-in', 'success', 'signed in with', 'an invitation', invite.workspace);
   res.status(201).json({ accessToken, user: await describeAccount(user._id, invite.workspace) });
 });

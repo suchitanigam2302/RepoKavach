@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { Session } from '../models/index.js';
 import { hashToken, randomToken } from '../utils/crypto.js';
 import { unauthorized } from '../utils/errors.js';
+import { logSecurity } from './activity.js';
 
 const COOKIE = 'osec_refresh';
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -61,7 +62,10 @@ export async function refreshSession(req: Request, res: Response) {
   if (replayed?.rotatedAt && Date.now() - replayed.rotatedAt.getTime() < ROTATION_GRACE_MS) {
     return signAccess(replayed.user, replayed._id);
   }
-  if (replayed) await replayed.deleteOne();
+  if (replayed) {
+    await replayed.deleteOne();
+    await logSecurity(req, replayed.user, 'session-replay', 'failure', 'was signed out because', 'an old session token was used again', replayed.workspace);
+  }
   throw unauthorized();
 }
 
@@ -69,7 +73,8 @@ export async function endSession(req: Request, res: Response) {
   const token: unknown = req.cookies[COOKIE];
   if (typeof token === 'string') {
     const hash = hashToken(token);
-    await Session.deleteOne({ $or: [{ tokenHash: hash }, { previousHash: hash }] });
+    const ended = await Session.findOneAndDelete({ $or: [{ tokenHash: hash }, { previousHash: hash }] }).lean();
+    if (ended) await logSecurity(req, ended.user, 'sign-out', 'success', 'signed out of', 'this workspace', ended.workspace);
   }
   res.clearCookie(COOKIE, cookieOptions);
 }

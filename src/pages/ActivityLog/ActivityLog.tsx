@@ -1,42 +1,45 @@
 import { useState } from 'react';
-import {
-  ScrollText, ScanSearch, FolderGit2, FileBarChart, ShieldCheck, Users,
-  Blocks, Bug, Download,
-} from 'lucide-react';
+import { ScrollText, Download, ShieldCheck } from 'lucide-react';
+import { ActivityList } from '@/components/common/ActivityList';
 import { PageHeader, EmptyState, Tabs } from '@/components/common/ui';
-import { SearchInput } from '@/components/common/controls';
+import { SearchInput, Select } from '@/components/common/controls';
 import { Loadable, Pager } from '@/components/common/data';
 import { useAccount } from '@/context/AuthContext';
-import type { ActivityEntry, ActivityType, Page } from '@/data/types';
-import { download } from '@/lib/api';
-import { formatDate, initialsOf, timeAgo } from '@/lib/format';
+import { useToast } from '@/context/ToastContext';
+import type { ActivityCheck, ActivityEntry, ActivityType, Page, SecurityEvent } from '@/data/types';
+import { api, download } from '@/lib/api';
 import { useAction } from '@/lib/useAction';
 import { query as toQuery, useApi, useDebounced } from '@/lib/useApi';
 
 const LIMIT = 25;
-
-const typeMeta: Record<ActivityType, { icon: typeof ScanSearch; label: string; cls: string }> = {
-  scan: { icon: ScanSearch, label: 'Scan', cls: 'text-blue-400 bg-blue-500/10 border-blue-500/25' },
-  repository: { icon: FolderGit2, label: 'Repository', cls: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/25' },
-  report: { icon: FileBarChart, label: 'Report', cls: 'text-violet-300 bg-violet-500/10 border-violet-500/25' },
-  policy: { icon: ShieldCheck, label: 'Policy', cls: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25' },
-  team: { icon: Users, label: 'Team', cls: 'text-yellow-400 bg-yellow-500/10 border-yellow-500/25' },
-  integration: { icon: Blocks, label: 'Integration', cls: 'text-orange-400 bg-orange-500/10 border-orange-500/25' },
-  vulnerability: { icon: Bug, label: 'Finding', cls: 'text-red-400 bg-red-500/10 border-red-500/25' },
+const eventLabels: Record<SecurityEvent, string> = {
+  'sign-in': 'Sign-ins', 'sign-in-blocked': 'Blocked sign-ins', 'sign-out': 'Sign-outs', 'session-replay': 'Reused sessions', 'password-change': 'Password changes',
+  'password-reset-request': 'Password reset requests', 'password-reset': 'Password resets', 'two-factor-enable': 'Two-factor turned on', 'two-factor-disable': 'Two-factor turned off',
+  'recovery-code': 'Recovery codes used', 'email-change': 'Email changes',
 };
 
 export default function ActivityLog() {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
+  const [event, setEvent] = useState('all');
+  const [outcome, setOutcome] = useState('all');
+  const isAdmin = useAccount().role === 'Admin'; // others do not receive security events
+  const { toast } = useToast();
 
   const [page, setPage] = useState(1);
-  const { timezone } = useAccount().preferences;
   const { busy, act } = useAction();
-  const filters = { q: useDebounced(query), type: tab };
+  const filters = { q: useDebounced(query), type: tab, ...(tab === 'security' && { event, outcome }) };
   const state = useApi<Page<ActivityEntry> & { counts: Partial<Record<ActivityType, number>> }>(`/activity${toQuery({ ...filters, page, limit: LIMIT })}`, () => 15_000);
   const typeCounts = state.data?.counts ?? {};
   const all = Object.values(typeCounts).reduce((sum, n) => sum + n, 0);
   const filter = (set: (v: string) => void) => (v: string) => { set(v); setPage(1); };
+
+  const verify = () => act(async () => {
+    const { data } = await api.get<ActivityCheck>('/activity/verify');
+    const older = data.unprotected ? ` ${data.unprotected} older entries were recorded before this protection existed.` : '';
+    if (data.intact) toast('success', 'The log is intact', `${data.checked} entries checked. None was changed or removed.${older}`);
+    else toast('error', 'The log was changed outside RepoKavach', data.problem ?? undefined);
+  });
 
   return (
     <div>
@@ -44,11 +47,12 @@ export default function ActivityLog() {
         breadcrumb={['Dashboard', 'Activity Log']}
         title="Activity Log"
         subtitle="A chronological trail of scans, repository changes, reports and policy edits."
-        actions={
+        actions={<>
+          {isAdmin && <button className="btn-secondary" disabled={busy} onClick={verify}><ShieldCheck className="w-4 h-4" /> Check Integrity</button>}
           <button className="btn-secondary" disabled={busy} onClick={() => act(() => download(`/activity/export${toQuery(filters)}`))}>
             <Download className="w-4 h-4" /> Export Log
           </button>
-        }
+        </>}
       />
 
       <div className="glass-panel overflow-hidden">
@@ -63,13 +67,18 @@ export default function ActivityLog() {
               { id: 'team', label: 'Team', count: typeCounts.team ?? 0 },
               { id: 'vulnerability', label: 'Findings', count: typeCounts.vulnerability ?? 0 },
               { id: 'integration', label: 'Integrations', count: typeCounts.integration ?? 0 },
+              ...(isAdmin ? [{ id: 'security', label: 'Security', count: typeCounts.security ?? 0 }] : []),
             ]}
             active={tab}
             onChange={filter(setTab)}
           />
         </div>
-        <div className="px-5 py-4 border-b border-white/[0.06]">
-          <SearchInput value={query} onChange={filter(setQuery)} placeholder="Search by user, action or target..." className="sm:max-w-xs" />
+        <div className="px-5 py-4 border-b border-white/[0.06] flex flex-col sm:flex-row gap-3">
+          <SearchInput value={query} onChange={filter(setQuery)} placeholder={tab === 'security' ? 'Search by user, action or IP address...' : 'Search by user, action or target...'} className="sm:max-w-xs" />
+          {tab === 'security' && <>
+            <Select label="Event" value={event} onChange={filter(setEvent)} className="sm:!w-56" options={[{ value: 'all', label: 'All events' }, ...Object.entries(eventLabels).map(([value, label]) => ({ value, label }))]} />
+            <Select label="Outcome" value={outcome} onChange={filter(setOutcome)} className="sm:!w-44" options={[{ value: 'all', label: 'Any outcome' }, { value: 'success', label: 'Succeeded' }, { value: 'failure', label: 'Failed' }]} />
+          </>}
         </div>
 
         <Loadable state={state}>{({ items, total }) => items.length === 0 ? (
@@ -80,35 +89,7 @@ export default function ActivityLog() {
           />
         ) : (
           <>
-          <ol className="relative px-5 py-4">
-            {items.map((a, i) => {
-              const tm = typeMeta[a.type];
-              const Icon = tm.icon;
-              return (
-                <li key={a.id} className="relative flex items-start gap-4 pb-5 last:pb-0">
-                  {i < items.length - 1 && (
-                    <span className="absolute left-[19px] top-11 bottom-0 w-px bg-white/[0.06]" aria-hidden />
-                  )}
-                  <span className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${tm.cls}`}>
-                    <Icon className="w-4 h-4" />
-                  </span>
-                  <div className="flex-1 min-w-0 pt-1">
-                    <p className="text-sm text-slate-300 leading-snug">
-                      <span className="font-semibold text-white">{a.actor}</span> {a.action}{' '}
-                      <span className="font-medium text-blue-300">{a.target}</span>
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      <span className={`badge !px-1.5 !py-0.5 !text-[10px] ${tm.cls}`}>{tm.label}</span>
-                      <span className="ml-2 align-middle" title={formatDate(a.createdAt, timezone)}>{timeAgo(a.createdAt)}</span>
-                    </p>
-                  </div>
-                  <span className="hidden sm:flex w-8 h-8 rounded-full bg-gradient-to-br from-surface-700 to-surface-800 border border-white/[0.08] items-center justify-center text-[10px] font-bold text-slate-300 shrink-0 mt-1">
-                    {initialsOf(a.actor)}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
+          <ActivityList items={items} />
           <Pager page={page} total={total} limit={LIMIT} onChange={setPage} />
           </>
         )}</Loadable>
