@@ -10,6 +10,7 @@ import { useToast } from '@/context/ToastContext';
 import { api, errorMessage } from '@/lib/api';
 import { initialsOf } from '@/lib/format';
 import { Labeled, SaveRow, SectionHeader } from './parts';
+import { ApprovalsTab } from './ApprovalsTab';
 import { SecurityTab } from './SecurityTab';
 
 export default function Settings() {
@@ -57,6 +58,7 @@ export default function Settings() {
               { id: 'notifications', label: 'Notifications' },
               { id: 'security', label: 'Security' },
               { id: 'preferences', label: 'Preferences' },
+              { id: 'approvals', label: 'Approvals' },
             ]}
             active={tab}
             onChange={setTab}
@@ -66,7 +68,7 @@ export default function Settings() {
         {tab === 'profile' && (
           <div className="p-6 space-y-5">
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xl font-bold text-white">
+              <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xl font-bold text-pure">
                 {initialsOf(user.name)}
               </div>
               <div>
@@ -104,6 +106,7 @@ export default function Settings() {
               ['critical', 'Critical vulnerability alerts', 'Email me when a scan finds new critical problems.'],
               ['digest', 'Daily digest', 'Summary of all scan activity by email each day after 09:00 UTC.'],
               ['pipeline', 'Pipeline results', 'Email me when a scan fails its policies or cannot finish.'],
+              ['approvals', 'Approval reminders', 'Email me about approvals that are pending, overdue or escalated to me.'],
               ['weekly', 'Weekly posture report', 'Summary by email every Monday.'],
             ] as const).map(([key, title, desc]) => (
               <div key={key} className="flex items-center gap-4 px-4 py-3.5 rounded-lg bg-white/[0.02] border border-white/[0.04]">
@@ -112,7 +115,7 @@ export default function Settings() {
                   <p className="text-xs text-slate-500">{desc}</p>
                 </div>
                 <Toggle
-                  checked={notifications[key]}
+                  checked={notifications[key] !== false}
                   onChange={(v) => {
                     void save('/me/preferences', { notify: { [key]: v } }, 'Preference updated', `${title} ${v ? 'enabled' : 'disabled'}.`, 'info');
                   }}
@@ -123,10 +126,11 @@ export default function Settings() {
         )}
 
         {tab === 'security' && <SecurityTab />}
+        {tab === 'approvals' && <ApprovalsTab />}
 
         {tab === 'preferences' && (
           <div className="p-6 space-y-5">
-            <SectionHeader icon={Palette} title="Theme & appearance" desc="RepoKavach currently uses the dark enterprise theme." />
+            <SectionHeader icon={Palette} title="Theme & appearance" desc="System follows the light or dark setting of this device." />
             <div>
               <label className="block text-xs font-medium text-slate-400 mb-2">Theme</label>
               <div className="grid grid-cols-3 gap-3">
@@ -137,20 +141,18 @@ export default function Settings() {
                 ] as const).map(([id, Icon, label]) => (
                   <button
                     key={id}
-                    onClick={() => {
-                      setPrefs((p) => ({ ...p, theme: id }));
-                      if (id !== 'dark') toast('warning', 'Theme preview', 'Light and system themes are not available yet, so dark stays active.');
-                      else toast('info', 'Theme', 'Dark theme is active.');
-                    }}
+                    disabled={saving}
+                    aria-pressed={user.preferences.theme === id}
+                    onClick={() => void save('/me/preferences', { theme: id }, 'Theme updated', `${label} theme is active.`, 'info')}
                     className={`flex flex-col items-center gap-2 px-4 py-5 rounded-lg border transition-all ${
-                      prefs.theme === id
+                      user.preferences.theme === id
                         ? 'border-blue-500/50 bg-blue-500/[0.06] text-blue-300'
                         : 'border-white/[0.06] bg-white/[0.02] text-slate-400 hover:border-white/[0.12]'
                     }`}
                   >
                     <Icon className="w-5 h-5" />
                     <span className="text-xs font-medium">{label}</span>
-                    {prefs.theme === id && <CheckCircle2 className="w-3.5 h-3.5 text-blue-400" />}
+                    {user.preferences.theme === id && <CheckCircle2 className="w-3.5 h-3.5 text-blue-400" />}
                   </button>
                 ))}
               </div>

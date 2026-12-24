@@ -1,5 +1,5 @@
 import { Schema, model } from 'mongoose';
-import { ref, roles, text, workspaceRef } from './shared.js';
+import { approvalSettings, ref, roles, text, workspaceRef } from './shared.js';
 
 const email = { type: String, required: true as const, trim: true, lowercase: true, maxlength: 254 };
 
@@ -28,6 +28,7 @@ export const User = model('User', new Schema({
       digest: { type: Boolean, default: false },
       pipeline: { type: Boolean, default: true },
       weekly: { type: Boolean, default: false },
+      approvals: { type: Boolean, default: true },
     },
   },
 }, { timestamps: true }));
@@ -54,13 +55,16 @@ export const Workspace = model('Workspace', new Schema({
   name: text(100),
   policiesSeeded: { type: Boolean, default: false },
   scanCounter: { type: Number, default: 0 }, // source of the SCN-<n> numbers
-  githubInstallationIds: { type: [Number], default: [] },
+  pipelineCounter: { type: Number, default: 0 }, // source of the PL-<n> numbers
+  activityCount: { type: Number, default: 0 }, // number of the last activity entry, to notice when the newest ones are deleted
+  approvals: { type: approvalSettings, default: () => ({}) },
 }, { timestamps: true }));
 
 export const Membership = model('Membership', new Schema({
   workspace: workspaceRef,
   user: { ...ref('User'), index: true },
   role: { type: String, enum: roles, required: true },
+  reportsTo: { type: Schema.Types.ObjectId, ref: 'Membership', default: null }, // the direct manager (N+1)
   lastActiveAt: Date,
 }, { timestamps: true }).index({ workspace: 1, user: 1 }, { unique: true }));
 

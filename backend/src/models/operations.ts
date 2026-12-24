@@ -1,5 +1,5 @@
 import { Schema, model } from 'mongoose';
-import { ref, severityCounts, text, workspaceRef } from './shared.js';
+import { ref, securityEvents, severityCounts, text, workspaceRef } from './shared.js';
 
 export const Integration = model('Integration', new Schema({
   workspace: workspaceRef,
@@ -35,14 +35,42 @@ export const Notification = model('Notification', new Schema({
   read: { type: Boolean, default: false },
 }, { timestamps: true }).index({ workspace: 1, user: 1, createdAt: -1 }));
 
-export const Activity = model('Activity', new Schema({
+/** Every reminder about a waiting approval. Kept after the decision. */
+export const ApprovalReminder = model('ApprovalReminder', new Schema({
+  workspace: workspaceRef,
+  repository: { ...ref('Repository'), index: true },
+  finding: { type: Schema.Types.ObjectId, ref: 'Finding' }, // one of these two
+  pipeline: { type: Schema.Types.ObjectId, ref: 'Pipeline' },
+  kind: { type: String, enum: ['reminder', 'overdue', 'escalated'], required: true },
+  level: text(50),
+  recipients: { type: [String], default: [] }, // names, so it still reads correctly after a member leaves
+  dueAt: { type: Date, required: true },
+}, { timestamps: { createdAt: true, updatedAt: false } }).index({ finding: 1, _id: -1 }).index({ pipeline: 1, _id: -1 }));
+
+const activitySchema = new Schema({
   workspace: workspaceRef,
   actor: { type: Schema.Types.ObjectId, ref: 'User' }, // absent = the system
   actorName: text(100), // kept so the log still reads correctly after a member leaves
-  type: { type: String, enum: ['scan', 'repository', 'report', 'policy', 'team', 'integration', 'vulnerability'], required: true },
+  type: { type: String, enum: ['scan', 'repository', 'report', 'policy', 'team', 'integration', 'vulnerability', 'security'], required: true },
   action: text(200),
   target: text(300),
-}, { timestamps: { createdAt: true, updatedAt: false } }).index({ workspace: 1, createdAt: -1 }));
+  event: { type: String, enum: securityEvents }, // these three only for type security
+  outcome: { type: String, enum: ['success', 'failure'] },
+  ip: { type: String, maxlength: 45 },
+  seq: Number, // counts up without gaps per workspace. Absent on entries from before the log was protected
+  seal: String, // signature over all fields, see services/activity.ts
+}, { timestamps: { createdAt: true, updatedAt: false } })
+  .index({ workspace: 1, createdAt: -1 })
+  .index({ workspace: 1, seq: 1 }, { unique: true, partialFilterExpression: { seq: { $gt: 0 } } });
+
+/** The log only grows. Entries are written one at a time by `append` in services/activity.ts, and never changed or removed. */
+const refuse = () => { throw new Error('Activity entries cannot be changed or deleted.'); };
+activitySchema.pre(['updateOne', 'updateMany', 'replaceOne', 'findOneAndUpdate', 'findOneAndReplace', 'findOneAndDelete', 'deleteMany', 'deleteOne'], refuse);
+activitySchema.pre(['updateOne', 'deleteOne'], { document: true, query: false }, refuse);
+activitySchema.pre('insertMany', refuse);
+activitySchema.pre('bulkWrite', refuse);
+activitySchema.pre('save', function () { if (!this.isNew) refuse(); });
+export const Activity = model('Activity', activitySchema);
 
 export const Job = model('Job', new Schema({
   type: { type: String, enum: ['scan'], required: true },
