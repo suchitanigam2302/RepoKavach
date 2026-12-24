@@ -111,8 +111,8 @@ You need [Node.js](https://nodejs.org) 22, [Git](https://git-scm.com) and [Docke
 **1. Download and install**
 
 ```bash
-git clone https://github.com/suchitanigam2302/OSEC.git
-cd OSEC
+git clone https://github.com/suchitanigam2302/RepoKavach.git
+cd RepoKavach
 npm install
 npm install --prefix backend
 ```
@@ -196,7 +196,7 @@ Browser tests need the app running and Google Chrome installed:
 ## Project structure
 
 ```text
-OSEC/
+RepoKavach/
 ├── src/                  Web app
 │   ├── components/       Shared interface parts
 │   ├── context/          Signed-in user, repositories, notifications
