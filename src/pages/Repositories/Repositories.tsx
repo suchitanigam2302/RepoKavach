@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Plus, ExternalLink, FolderGit2, Trash2, LayoutGrid, List, Star, ChevronRight,
+  Plus, ExternalLink, FolderGit2, Trash2, EyeOff, LayoutGrid, List, Star, ChevronRight,
 } from 'lucide-react';
 import { PageHeader, StatusBadge, EmptyState, Modal, ConfirmDialog, Spinner } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
@@ -118,7 +118,7 @@ export default function Repositories() {
           <EmptyState
             icon={FolderGit2}
             title={repos.length ? 'No repositories found' : 'No repositories yet'}
-            description={repos.length ? 'Try adjusting your search or filters.' : 'Connect a public GitHub repository to start scanning.'}
+            description={repos.length ? 'Try adjusting your search or filters.' : 'Connect a GitHub repository to start scanning.'}
             action={canEdit && <button className="btn-primary" onClick={() => setAddOpen(true)}><Plus className="w-4 h-4" /> Add Repository</button>}
           />
         </div>
@@ -134,7 +134,7 @@ export default function Repositories() {
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FolderGit2 className="w-4 h-4 text-blue-400 shrink-0" />
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-white truncate">{r.name}</p>
+                    <p className="text-sm font-semibold text-white truncate">{r.name}{!r.shared && <EyeOff aria-label="Only you can see it" className="inline w-3.5 h-3.5 ml-1.5 text-slate-500" />}</p>
                     <a
                       href={`https://github.com/${r.owner}/${r.name}`}
                       target="_blank"
@@ -201,7 +201,7 @@ export default function Repositories() {
                 {filtered.map((r) => (
                   <tr key={r.id} className="hover:bg-white/[0.02] transition-colors">
                     <td className="table-cell">
-                      <button className="font-medium text-white hover:text-blue-300" onClick={() => navigate(`/repositories/${r.id}`)}>{r.name}</button>
+                      <button className="font-medium text-white hover:text-blue-300" onClick={() => navigate(`/repositories/${r.id}`)}>{r.name}</button>{!r.shared && <EyeOff aria-label="Only you can see it" className="inline w-3.5 h-3.5 ml-1.5 text-slate-500" />}
                       <span className="block text-xs text-slate-500">{r.owner}</span>
                     </td>
                     <td className="table-cell">
@@ -251,7 +251,7 @@ export default function Repositories() {
           placeholder="https://github.com/owner/repository"
           className="input-field"
         />
-        <p className="text-xs text-slate-500 mt-3">Public repositories only for now.</p>
+        <p className="text-xs text-slate-500 mt-3">For public repositories. To add private ones, or repositories of your organization, <Link to="/integrations/github" className="text-blue-400 hover:underline">use your GitHub connection</Link>.</p>
       </Modal>
 
       <ConfirmDialog

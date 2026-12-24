@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AppShell } from '@/components/layout/AppShell';
 import { Spinner } from '@/components/common/ui';
 import { AppProvider } from '@/context/AppContext';
+import { outageTitle, useConnection } from '@/lib/connection';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { ToastProvider } from '@/context/ToastContext';
 import AcceptInvite from '@/pages/Auth/AcceptInvite';
@@ -13,6 +14,7 @@ import ResetPassword from '@/pages/Auth/ResetPassword';
 
 function Gate() {
   const { status, user, retry } = useAuth();
+  const { state } = useConnection();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from ?? '/';
 
@@ -21,7 +23,7 @@ function Gate() {
   }
   if (status === 'offline') {
     return (
-      <AuthLayout title="RepoKavach is unavailable" subtitle="The server could not be reached. Check that the backend is running.">
+      <AuthLayout title={state === 'connected' ? 'RepoKavach is unavailable' : outageTitle[state]} subtitle="RepoKavach is reconnecting by itself. This page continues as soon as it works again.">
         <button className="btn-primary w-full" onClick={retry}>Try again</button>
       </AuthLayout>
     );
@@ -37,7 +39,7 @@ function Gate() {
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/accept-invite" element={<AcceptInvite />} />
       {/* The key gives each account fresh page state. */}
-      <Route path="*" element={signedIn ? <AppShell key={user?.id} /> : <Navigate to="/login" replace state={{ from: location.pathname }} />} />
+      <Route path="*" element={signedIn ? <AppShell key={user?.id} /> : <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />} />
     </Routes>
   );
 }

@@ -6,6 +6,7 @@ import { severities } from '../models/shared.js';
 import { logActivity } from '../services/activity.js';
 import { csvReport, pdfReport } from '../services/reportFile.js';
 import { countSeverities } from '../services/scoring.js';
+import { requireShared, visibleRepos } from '../services/visibility.js';
 import { notFound } from '../utils/errors.js';
 import { objectId, parse } from '../utils/validate.js';
 
@@ -23,7 +24,9 @@ reports.get('/', async (req, res) => {
 reports.post('/', requireRole('Developer'), async (req, res) => {
   const body = parse(z.object({ format: z.enum(['PDF', 'CSV']), repository: objectId.optional(), days: z.number().int().min(1).max(365).default(90) }), req.body);
   const { workspace, user } = req.auth!;
-  const repos = await Repository.find({ workspace, ...(body.repository && { _id: body.repository }) }).lean();
+  // Everyone in the workspace can open a report, so unshared repositories are never part of one.
+  if (body.repository) requireShared(await Repository.findOne({ ...visibleRepos(req.auth!), _id: body.repository }).lean(), 'Reports can be read by');
+  const repos = await Repository.find({ workspace, shared: { $ne: false }, ...(body.repository && { _id: body.repository }) }).lean();
   if (body.repository && !repos.length) throw notFound('Repository');
   const to = new Date();
   const from = new Date(to.getTime() - body.days * 86_400_000);

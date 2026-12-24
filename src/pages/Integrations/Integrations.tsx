@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Github, Container, Workflow, MessageSquare, Mail, KanbanSquare,
   Link2, Unlink, Settings2, CheckCircle2, XCircle,
@@ -7,17 +8,28 @@ import { PageHeader, Modal, StatusBadge, ConfirmDialog } from '@/components/comm
 import { Loadable } from '@/components/common/data';
 import { useAccount } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { IntegrationState } from '@/data/types';
+import { dockerMeta, githubMeta } from '@/data/status';
+import type { DockerStatus, GithubState, IntegrationState } from '@/data/types';
 import { api } from '@/lib/api';
+import { useConnection } from '@/lib/connection';
 import { useAction } from '@/lib/useAction';
 import { useApi } from '@/lib/useApi';
 
 interface FieldDef { key: string; label: string; placeholder: string; secret?: boolean }
-interface Definition { id: string; name: string; category: string; description: string; icon: typeof Github; fields?: FieldDef[]; builtIn?: boolean }
+interface Definition { id: string; name: string; category: string; description: string; icon: typeof Github; fields?: FieldDef[]; ending?: string }
+
+/** What needs attention comes first. */
+function githubBadge(g: GithubState | null) {
+  if (!g) return dockerMeta.unknown;
+  if (!g.enabled) return { ...dockerMeta.off, label: 'Public only' };
+  const states = [...(g.account ? [g.account.status] : []), ...g.organizations.map((o) => o.status)];
+  const worst = (['removed', 'suspended', 'revoked', 'active'] as const).find((s) => states.includes(s));
+  return worst ? githubMeta[worst] : dockerMeta.disconnected;
+}
 
 /** Cards without fields cannot be connected yet. */
 const definitions: Definition[] = [
-  { id: 'github', name: 'GitHub', category: 'Source Control', icon: Github, builtIn: true, description: 'Reads public repositories, branches and commits. Private repositories are not supported yet.' },
+  { id: 'github', name: 'GitHub', category: 'Source Control', icon: Github, description: 'Scan repositories of your own account or of an organization. Public ones can also be added by link.' },
   { id: 'slack', name: 'Slack', category: 'Notifications', icon: MessageSquare, description: 'Send the result of every scan to a Slack channel.', fields: [
     { key: 'webhookUrl', label: 'Incoming webhook link', placeholder: 'https://hooks.slack.com/services/…', secret: true },
   ] },
@@ -28,13 +40,20 @@ const definitions: Definition[] = [
     { key: 'site', label: 'Site', placeholder: 'company.atlassian.net' }, { key: 'email', label: 'Account email', placeholder: 'you@company.com' },
     { key: 'apiToken', label: 'API token', placeholder: 'From your Atlassian account settings', secret: true }, { key: 'project', label: 'Project key', placeholder: 'SEC' },
   ] },
-  { id: 'docker', name: 'Docker', category: 'Containers', icon: Container, description: 'Scan container images. Not available yet; Dockerfiles are already checked by the IaC module.' },
+  { id: 'docker', name: 'Docker', category: 'Containers', icon: Container, description: 'Watch the containers on this server, find risky settings and scan images for vulnerabilities.', ending: 'This workspace can no longer see the containers, and scans of linked images end with an error until you connect it again.', fields: [
+    { key: 'accessKey', label: 'Docker access key', placeholder: 'DOCKER_ACCESS_KEY from the server settings', secret: true },
+  ] },
   { id: 'actions', name: 'GitHub Actions', category: 'CI/CD', icon: Workflow, description: 'Start scans from your GitHub workflows. Not available yet.' },
 ];
 
 export default function Integrations() {
   const state = useApi<IntegrationState[]>('/integrations');
   const isAdmin = useAccount().role === 'Admin';
+  const outage = useConnection().state !== 'connected';
+  const dockerStatus = useApi<DockerStatus>(isAdmin ? '/docker/status' : null, () => 10_000);
+  const docker = outage || dockerStatus.error ? null : dockerStatus.data; // an old answer may no longer be true
+  const github = useApi<GithubState>('/github', () => 15_000).data;
+  const inAdmin = useLocation().pathname.startsWith('/admin');
   const { busy, act } = useAction();
   const { toast } = useToast();
   const [configuring, setConfiguring] = useState<(Definition & { connected: boolean }) | null>(null);
@@ -51,13 +70,13 @@ export default function Integrations() {
     await api.put(`/integrations/${configuring.id}`, draft);
     toast('success', `${configuring.name} connected`, 'The connection was tested and works.');
     setConfiguring(null);
-    await state.reload();
+    await Promise.all([state.reload(), dockerStatus.reload()]);
   });
 
   const disconnect = (d: Definition) => act(async () => {
     await api.delete(`/integrations/${d.id}`);
-    toast('info', `${d.name} disconnected`, 'RepoKavach no longer sends anything to it.');
-    await state.reload();
+    toast('info', `${d.name} disconnected`, d.ending ?? 'RepoKavach no longer sends anything to it.');
+    await Promise.all([state.reload(), dockerStatus.reload()]);
   });
 
   return (
@@ -65,14 +84,16 @@ export default function Integrations() {
       <PageHeader
         breadcrumb={['Dashboard', 'Integrations']}
         title="Integrations"
-        subtitle="Send scan results to the tools your team already uses."
+        subtitle="Connect RepoKavach to the tools your team already uses."
       />
 
       <Loadable state={state}>{(saved) => <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {definitions.map((d) => {
           const integration = saved.find((s) => s.kind === d.id);
-          const i = { ...d, connected: d.builtIn || (integration?.connected ?? false) };
+          const i = { ...d, connected: d.id === 'github' ? Boolean(github?.account?.status === 'active' || github?.organizations.some((o) => o.status === 'active')) : integration?.connected ?? false };
           const Icon = d.icon;
+          const isDocker = d.id === 'docker' && isAdmin; // others only see whether it is connected
+          const off = isDocker && docker?.state === 'off';
           return (
             <div key={i.id} className="glass-panel glass-hover p-5 flex flex-col">
               <div className="flex items-start justify-between mb-4">
@@ -82,7 +103,7 @@ export default function Integrations() {
                   <Icon className={`w-5 h-5 ${i.connected ? 'text-blue-400' : 'text-slate-500'}`} />
                 </div>
                 <StatusBadge
-                  meta={i.connected
+                  meta={d.id === 'github' ? githubBadge(github) : isDocker ? dockerMeta[docker?.state ?? 'unknown'] : i.connected
                     ? { label: 'Connected', text: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', dot: 'bg-emerald-400' }
                     : { label: d.fields ? 'Not connected' : 'Not available yet', text: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30', dot: 'bg-slate-400' }}
                 />
@@ -93,6 +114,22 @@ export default function Integrations() {
                 <span className="text-[10px] font-normal text-slate-500 uppercase tracking-wider">{i.category}</span>
               </h3>
               <p className="text-xs text-slate-400 mt-1.5 leading-relaxed flex-1">{i.description}</p>
+
+              {isDocker && docker && docker.state !== 'disconnected' && (
+                <div className="mt-4 text-xs">
+                  {docker.engine
+                    ? <p className="text-slate-300">Docker {docker.engine.version}: {docker.engine.running} of {docker.engine.containers} containers running, {docker.engine.images} images. <Link to="/admin/docker" className="text-blue-400 hover:underline">Open Docker</Link></p>
+                    : <p role={off ? undefined : 'alert'} className={off ? 'text-slate-400' : 'text-red-400'}>{off ? 'The person who runs this server has to set DOCKER_ACCESS_KEY in its .env file and restart it.' : docker.detail}</p>}
+                </div>
+              )}
+              {isDocker && dockerStatus.error && !outage && <p role="alert" className="mt-4 text-xs text-red-400">{dockerStatus.error}</p>}
+
+              {d.id === 'github' && (
+                <>
+                  {github?.enabled && <p className="mt-4 text-xs text-slate-300">Your account: {github.account?.login ?? 'not connected'}. Organizations: {github.organizations.map((o) => o.login).join(', ') || 'none'}.</p>}
+                  <div className="mt-5 pt-4 border-t border-white/[0.05]"><Link to={inAdmin ? '/admin/integrations/github' : '/integrations/github'} className="btn-secondary w-full justify-center !py-2 text-xs"><Settings2 className="w-3.5 h-3.5" /> Manage</Link></div>
+                </>
+              )}
 
               {i.connected && i.fields && (
                 <div className="mt-4 space-y-1.5">
@@ -105,7 +142,7 @@ export default function Integrations() {
                 </div>
               )}
 
-              {i.fields && isAdmin && <div className="flex items-center gap-2 mt-5 pt-4 border-t border-white/[0.05]">
+              {i.fields && isAdmin && (!off || i.connected) && <div className="flex items-center gap-2 mt-5 pt-4 border-t border-white/[0.05]">
                 {i.connected ? (
                   <>
                     <button className="btn-secondary flex-1 !py-2 text-xs" onClick={() => openConfig(d, integration)}>
@@ -178,7 +215,7 @@ export default function Integrations() {
         onClose={() => setPendingToggle(null)}
         onConfirm={() => { if (pendingToggle) void disconnect(pendingToggle); setPendingToggle(null); }}
         title={`Disconnect ${pendingToggle?.name ?? ''}?`}
-        message="RepoKavach will stop exchanging data with this service. Your configuration will be kept in case you reconnect later."
+        message={pendingToggle?.ending ?? 'RepoKavach will stop exchanging data with this service. Your configuration will be kept in case you reconnect later.'}
         confirmLabel="Disconnect"
       />
     </div>

@@ -1,7 +1,7 @@
-import type { Types } from 'mongoose';
 import { Finding, Repository, Scan } from '../models/index.js';
 import { completed, presentScan } from './scans.js';
 import { countSeverities } from './scoring.js';
+import { visible, visibleRepos, type Viewer } from './visibility.js';
 
 const DAY = 86_400_000;
 const average = (values: number[]) => (values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null);
@@ -10,16 +10,17 @@ const percent = (part: number, whole: number) => (whole ? Math.round((part / who
 const fixWithin = { critical: 1, high: 7, medium: 30, low: 90 };
 
 /** Everything the dashboard shows, worked out from stored scans and findings. Null means "no data yet". */
-export async function workspaceStats(workspace: Types.ObjectId, days: number) {
+export async function workspaceStats(viewer: Viewer, days: number) {
+  const mine = visible(viewer);
   const now = Date.now();
   const since = new Date(now - days * DAY);
   const previous = new Date(now - 2 * days * DAY);
   const [repositories, scans, open, resolved, newCritical] = await Promise.all([
-    Repository.find({ workspace }).lean(),
-    Scan.find({ workspace }).select('-stages -findings').sort({ createdAt: -1 }).lean(),
-    Finding.find({ workspace, status: 'open' }).select('severity createdAt repository title').sort({ createdAt: -1 }).lean(),
-    Finding.countDocuments({ workspace, status: 'resolved', resolvedAt: { $gte: since } }),
-    Finding.countDocuments({ workspace, severity: 'critical', createdAt: { $gte: since } }),
+    Repository.find(visibleRepos(viewer)).lean(),
+    Scan.find(mine).select('-stages -findings').sort({ createdAt: -1 }).lean(),
+    Finding.find({ ...mine, status: 'open' }).select('severity createdAt repository title').sort({ createdAt: -1 }).lean(),
+    Finding.countDocuments({ ...mine, status: 'resolved', resolvedAt: { $gte: since } }),
+    Finding.countDocuments({ ...mine, severity: 'critical', createdAt: { $gte: since } }),
   ]);
   const names = new Map(repositories.map((r) => [String(r._id), r]));
   const scored = scans.filter((s) => (completed as readonly string[]).includes(s.status));
