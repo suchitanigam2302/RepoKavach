@@ -1,10 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Bug, MapPin, Wrench, FileCode, CheckCircle2, EyeOff } from 'lucide-react';
 import { PageHeader, EmptyState, Tabs, StatusBadge } from '@/components/common/ui';
 import { SearchInput, Select, Toggle } from '@/components/common/controls';
-import { vulnerabilities, severityMeta } from '@/data/mock';
+import { Loadable, Pager } from '@/components/common/data';
+import { useAccount, useCanEdit } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Severity, Vulnerability } from '@/data/types';
+import { severityMeta } from '@/data/status';
+import type { Finding, FindingPage, Severity } from '@/data/types';
+import { api } from '@/lib/api';
+import { formatDate, location } from '@/lib/format';
+import { useAction } from '@/lib/useAction';
+import { query as toQuery, useApi, useDebounced } from '@/lib/useApi';
+
+const LIMIT = 25;
 
 const severities: Severity[] = ['critical', 'high', 'medium', 'low'];
 
@@ -13,40 +21,30 @@ export default function Vulnerabilities() {
   const [query, setQuery] = useState('');
   const [repoFilter, setRepoFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('all');
-  const [selected, setSelected] = useState<Vulnerability | null>(null);
+  const [selected, setSelected] = useState<Finding | null>(null);
   const [onlyOpen, setOnlyOpen] = useState(false);
 
-  const counts = useMemo(() => {
-    const c: Record<Severity | 'all', number> = { all: 0, critical: 0, high: 0, medium: 0, low: 0 };
-    vulnerabilities.forEach((v) => c[v.severity]++);
-    c.all = vulnerabilities.length;
-    return c;
-  }, []);
+  const [page, setPage] = useState(1);
+  const [reason, setReason] = useState<string | null>(null); // null = the ignore form is closed
+  const { timezone } = useAccount().preferences;
+  const canEdit = useCanEdit();
+  const { busy, act } = useAction();
+  const state = useApi<FindingPage>(`/findings${toQuery({
+    q: useDebounced(query), severity: activeTab, repository: repoFilter, status: onlyOpen ? 'open' : undefined, page, limit: LIMIT,
+  })}`);
+  const bySeverity = state.data?.severityCounts;
+  const counts = { critical: 0, high: 0, medium: 0, low: 0, ...bySeverity };
+  const all = counts.critical + counts.high + counts.medium + counts.low;
+  const filter = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(1); };
+  const select = (f: Finding | null) => { setSelected(f); setReason(null); };
 
-  const repoNames = useMemo(() => Array.from(new Set(vulnerabilities.map((v) => v.repo))), []);
-
-  const filtered = useMemo(
-    () =>
-      vulnerabilities.filter((v) => {
-        if (activeTab !== 'all' && v.severity !== activeTab) return false;
-        if (repoFilter !== 'all' && v.repo !== repoFilter) return false;
-        if (onlyOpen && v.status !== 'open') return false;
-        const q = query.toLowerCase();
-        if (q && !`${v.title} ${v.cve} ${v.cwe} ${v.file}`.toLowerCase().includes(q)) return false;
-        return true;
-      }),
-    [query, repoFilter, activeTab, onlyOpen]
-  );
-
-  const resolve = (v: Vulnerability) => {
-    v.status = v.status === 'open' ? 'resolved' : 'open';
-    setSelected({ ...v });
-    toast(
-      'success',
-      v.status === 'resolved' ? 'Vulnerability resolved' : 'Reopened',
-      `${v.cve !== '—' ? v.cve : v.cwe} — ${v.title}`
-    );
-  };
+  const change = (body: object, title: string) => act(async () => {
+    if (!selected) return;
+    const { data } = await api.patch<Finding>(`/findings/${selected.id}`, body);
+    select(data);
+    toast('success', title, data.title);
+    await state.reload();
+  });
 
   return (
     <div>
@@ -62,7 +60,7 @@ export default function Vulnerabilities() {
           return (
             <button
               key={sev}
-              onClick={() => setActiveTab(activeTab === sev ? 'all' : sev)}
+              onClick={() => filter(setActiveTab)(activeTab === sev ? 'all' : sev)}
               className={`glass-panel glass-hover p-5 text-left transition-all ${
                 activeTab === sev ? `ring-1 ${m.border}` : ''
               }`}
@@ -85,33 +83,33 @@ export default function Vulnerabilities() {
         <div className="px-5 pt-1">
           <Tabs
             tabs={[
-              { id: 'all', label: 'All', count: counts.all },
+              { id: 'all', label: 'All', count: all },
               ...severities.map((s) => ({ id: s, label: severityMeta[s].label, count: counts[s] })),
             ]}
             active={activeTab}
-            onChange={setActiveTab}
+            onChange={filter(setActiveTab)}
           />
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3 px-5 py-4 border-b border-white/[0.06]">
-          <SearchInput value={query} onChange={setQuery} placeholder="Search CVE, CWE, file..." className="sm:max-w-xs" />
+          <SearchInput value={query} onChange={filter(setQuery)} placeholder="Search CVE, CWE, file..." className="sm:max-w-xs" />
           <Select
             value={repoFilter}
-            onChange={setRepoFilter}
-            options={[{ value: 'all', label: 'All repositories' }, ...repoNames.map((r) => ({ value: r, label: r }))]}
+            onChange={filter(setRepoFilter)}
+            options={[{ value: 'all', label: 'All repositories' }, ...(state.data?.repositories ?? []).map((r) => ({ value: r.id, label: r.name }))]}
             className="sm:w-48"
           />
           <div className="flex items-center gap-2.5 sm:ml-auto">
             <span className="text-xs text-slate-400 whitespace-nowrap">Open only</span>
-            <Toggle checked={onlyOpen} onChange={setOnlyOpen} />
+            <Toggle checked={onlyOpen} onChange={filter(setOnlyOpen)} />
           </div>
         </div>
 
-        {filtered.length === 0 ? (
+        <Loadable state={state}>{({ items, total }) => items.length === 0 ? (
           <EmptyState
             icon={Bug}
             title="No vulnerabilities found"
-            description="Nothing matches the current filters. Great news if this is your whole fleet."
+            description="Nothing matches these filters. Findings appear here after a scan."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -128,12 +126,12 @@ export default function Vulnerabilities() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
-                {filtered.map((v) => {
+                {items.map((v) => {
                   const m = severityMeta[v.severity];
                   return (
                     <tr
                       key={v.id}
-                      onClick={() => setSelected(v)}
+                      onClick={() => select(v)}
                       className="hover:bg-white/[0.02] transition-colors cursor-pointer"
                     >
                       <td className="table-cell">
@@ -145,14 +143,14 @@ export default function Vulnerabilities() {
                         <span className="font-medium text-white block truncate">{v.title}</span>
                       </td>
                       <td className="table-cell">
-                        <span className="font-mono text-xs text-slate-300 block">{v.cve}</span>
+                        <span className="font-mono text-xs text-slate-300 block">{v.cve ?? '—'}</span>
                         <span className="font-mono text-[10px] text-slate-500">{v.cwe}</span>
                       </td>
                       <td className="table-cell text-sm">{v.repo}</td>
                       <td className="table-cell">
                         <span className="font-mono text-xs text-slate-400 flex items-center gap-1.5">
                           <MapPin className="w-3 h-3 shrink-0" />
-                          {v.file}:{v.line}
+                          {location(v)}
                         </span>
                       </td>
                       <td className="table-cell">
@@ -168,24 +166,25 @@ export default function Vulnerabilities() {
                 })}
               </tbody>
             </table>
+            <Pager page={page} total={total} limit={LIMIT} onChange={setPage} />
           </div>
-        )}
+        )}</Loadable>
       </div>
 
       {selected && (
         <div className="fixed inset-0 z-[85]">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setSelected(null)} />
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => select(null)} />
           <aside className="absolute right-0 top-0 bottom-0 w-full max-w-xl bg-surface-900 border-l border-white/[0.08] shadow-glass overflow-y-auto">
             <div className="sticky top-0 bg-surface-900/95 backdrop-blur border-b border-white/[0.06] px-6 py-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">Vulnerability Detail</h2>
-              <button onClick={() => setSelected(null)} className="text-xs text-slate-400 hover:text-white">Close</button>
+              <button onClick={() => select(null)} className="text-xs text-slate-400 hover:text-white">Close</button>
             </div>
             <div className="p-6 space-y-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-white leading-snug">{selected.title}</h3>
                   <p className="text-xs text-slate-500 mt-1 font-mono">
-                    {selected.cve !== '—' ? `${selected.cve} · ` : ''}{selected.cwe}
+                    {[selected.cve, selected.cwe, selected.ruleId !== selected.cve && selected.ruleId].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <StatusBadge meta={severityMeta[selected.severity]} />
@@ -193,39 +192,57 @@ export default function Vulnerabilities() {
 
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <Detail label="Repository" value={selected.repo} />
-                <Detail label="Detected" value={selected.detected} />
+                <Detail label="Detected" value={formatDate(selected.detectedAt, timezone)} />
                 <Detail
                   label="Location"
-                  value={`${selected.file}:${selected.line}`}
+                  value={location(selected)}
                   icon={<FileCode className="w-3.5 h-3.5" />}
                 />
+                <Detail label="Found by" value={`${selected.scanner} on ${selected.branch}`} />
                 <Detail label="Current status" value={selected.status === 'open' ? 'Open' : selected.status === 'resolved' ? 'Resolved' : 'Ignored'} />
               </div>
 
               <section>
                 <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Description</h4>
-                <p className="text-sm text-slate-300 leading-relaxed">{selected.description}</p>
+                <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-line break-words">{selected.description || 'The scanner gave no description.'}</p>
               </section>
 
               <section className="rounded-lg bg-blue-500/[0.06] border border-blue-500/20 p-4">
                 <h4 className="text-xs font-semibold text-blue-300 uppercase tracking-wider mb-2 flex items-center gap-2">
                   <Wrench className="w-3.5 h-3.5" /> Recommended remediation
                 </h4>
-                <p className="text-sm text-slate-300 leading-relaxed">{selected.remediation}</p>
+                <p className="text-sm text-slate-300 leading-relaxed break-words">{selected.remediation.suggestedFix}</p>
               </section>
 
-              <div className="flex flex-wrap gap-3 pt-2">
-                {selected.status === 'open' ? (
-                  <button className="btn-primary" onClick={() => resolve(selected)}>
-                    <CheckCircle2 className="w-4 h-4" /> Mark as Resolved
-                  </button>
-                ) : (
-                  <button className="btn-secondary" onClick={() => resolve(selected)}>Reopen</button>
-                )}
-                <button className="btn-secondary" onClick={() => { setSelected(null); toast('info', 'Finding ignored', 'This finding will not affect pipeline gates.'); }}>
-                  <EyeOff className="w-4 h-4" /> Ignore Finding
-                </button>
-              </div>
+              {selected.falsePositiveReason && <p className="text-sm text-slate-400">Ignored because: {selected.falsePositiveReason}</p>}
+
+              {canEdit && (reason === null ? (
+                <div className="flex flex-wrap gap-3 pt-2">
+                  {selected.status === 'open' ? (
+                    <>
+                      <button className="btn-primary" disabled={busy} onClick={() => change({ status: 'resolved' }, 'Vulnerability resolved')}>
+                        <CheckCircle2 className="w-4 h-4" /> Mark as Resolved
+                      </button>
+                      <button className="btn-secondary" onClick={() => setReason('')}><EyeOff className="w-4 h-4" /> Ignore Finding</button>
+                    </>
+                  ) : (
+                    <button className="btn-secondary" disabled={busy} onClick={() => change({ status: 'open' }, 'Reopened')}>Reopen</button>
+                  )}
+                </div>
+              ) : (
+                <form className="space-y-3 pt-2" onSubmit={(e) => { e.preventDefault(); void change({ status: 'ignored', reason }, 'Finding ignored'); }}>
+                  <label className="block text-xs font-medium text-slate-400">
+                    Why can this be ignored?
+                    <textarea autoFocus required minLength={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)}
+                      className="input-field min-h-[72px] resize-none mt-1.5" placeholder="e.g. False positive: this file is only used in tests" />
+                  </label>
+                  <p className="text-xs text-slate-500">Ignored findings no longer affect scores and policies, starting with the next scan.</p>
+                  <div className="flex gap-3">
+                    <button className="btn-primary" disabled={busy || reason.trim().length < 3}>Ignore Finding</button>
+                    <button type="button" className="btn-secondary" onClick={() => setReason(null)}>Cancel</button>
+                  </div>
+                </form>
+              ))}
             </div>
           </aside>
         </div>

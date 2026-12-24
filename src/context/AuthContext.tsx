@@ -15,7 +15,7 @@ export interface Account {
   preferences: {
     theme: 'dark' | 'light' | 'system';
     density: 'comfortable' | 'compact';
-    timezone: 'UTC' | 'CET' | 'EST';
+    timezone: 'Local' | 'UTC' | 'CET' | 'EST';
     sessionAlerts: boolean;
     notify: { critical: boolean; digest: boolean; pipeline: boolean; weekly: boolean };
   };
@@ -75,6 +75,9 @@ export function useAuth() {
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
 }
+
+/** Developers and admins may change things; viewers may only look. */
+export const useCanEdit = () => useAccount().role !== 'Viewer';
 
 /** For pages behind sign-in, where a user always exists. */
 export function useAccount() {

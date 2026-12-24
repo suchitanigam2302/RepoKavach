@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { PageHeader, EmptyState, Tabs } from '@/components/common/ui';
 import { SearchInput } from '@/components/common/controls';
-import { helpArticles, faqs } from '@/data/mockExtended';
+import { helpArticles, faqs } from '@/data/help';
 
 const categoryLinks: Record<string, string> = {
   'Getting Started': '/repositories',

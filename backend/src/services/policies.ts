@@ -1,0 +1,42 @@
+import type { InferSchemaType, Types } from 'mongoose';
+import { Policy, Workspace } from '../models/index.js';
+
+/** Starting rules for a new workspace. Admins can change or delete all of them. */
+const defaults = [
+  { name: 'Zero Critical Policy', description: 'Fail any scan that reports a critical severity vulnerability.', category: 'threshold', config: { maxCritical: 0 } },
+  { name: 'High Severity Limit', description: 'Fail a scan when high severity findings exceed the allowed budget.', category: 'threshold', config: { maxHigh: 3 } },
+  { name: 'Secrets Detection', description: 'Fail scans that detect hardcoded secrets, keys or tokens in source.', category: 'gate', config: { failOnSecrets: true } },
+  { name: 'Stale Dependency Check', description: 'Warn when dependencies have advisories that have been public for more than 90 days.', category: 'compliance', config: { maxAgeDays: 90 } },
+] as const;
+
+export async function ensureDefaultPolicies(workspace: Types.ObjectId) {
+  const first = await Workspace.findOneAndUpdate({ _id: workspace, policiesSeeded: { $ne: true } }, { policiesSeeded: true });
+  if (first) await Policy.insertMany(defaults.map((p) => ({ ...p, workspace })));
+}
+
+export interface PolicyInput { severity: string; scanner: string; publishedAt?: Date | null }
+type PolicyDoc = Pick<InferSchemaType<typeof Policy.schema>, 'name' | 'category' | 'config'>;
+
+/** Every rule set on the policy must hold. Compliance policies warn; the others fail the scan. */
+export function evaluatePolicy(policy: PolicyDoc, findings: PolicyInput[]) {
+  const { maxCritical, maxHigh, failOnSecrets, maxAgeDays } = policy.config ?? {};
+  const count = (test: (f: PolicyInput) => boolean) => findings.filter(test).length;
+  const checks: { ok: boolean; text: string }[] = [];
+  if (maxCritical != null) {
+    const n = count((f) => f.severity === 'critical');
+    checks.push({ ok: n <= maxCritical, text: `${n} critical (allowed ${maxCritical})` });
+  }
+  if (maxHigh != null) {
+    const n = count((f) => f.severity === 'high');
+    checks.push({ ok: n <= maxHigh, text: `${n} high (allowed ${maxHigh})` });
+  }
+  if (failOnSecrets) {
+    const n = count((f) => f.scanner === 'gitleaks');
+    checks.push({ ok: n === 0, text: `${n} secrets (allowed 0)` });
+  }
+  if (maxAgeDays != null) {
+    const n = count((f) => !!f.publishedAt && Date.now() - f.publishedAt.getTime() > maxAgeDays * 86_400_000);
+    checks.push({ ok: n === 0, text: `${n} advisories older than ${maxAgeDays} days` });
+  }
+  return { policy: policy.name, passed: checks.every((c) => c.ok), blocking: policy.category !== 'compliance', detail: checks.map((c) => c.text).join(', ') };
+}

@@ -19,7 +19,9 @@ export const User = model('User', new Schema({
   preferences: {
     theme: { type: String, enum: ['dark', 'light', 'system'], default: 'dark' },
     density: { type: String, enum: ['comfortable', 'compact'], default: 'comfortable' },
-    timezone: { type: String, enum: ['UTC', 'CET', 'EST'], default: 'UTC' },
+    lastDigestAt: Date,
+    lastWeeklyAt: Date,
+    timezone: { type: String, enum: ['Local', 'UTC', 'CET', 'EST'], default: 'Local' },
     sessionAlerts: { type: Boolean, default: false },
     notify: {
       critical: { type: Boolean, default: true },
@@ -50,6 +52,7 @@ export const PasswordReset = model('PasswordReset', new Schema({
 
 export const Workspace = model('Workspace', new Schema({
   name: text(100),
+  policiesSeeded: { type: Boolean, default: false },
   scanCounter: { type: Number, default: 0 }, // source of the SCN-<n> numbers
   githubInstallationIds: { type: [Number], default: [] },
 }, { timestamps: true }));

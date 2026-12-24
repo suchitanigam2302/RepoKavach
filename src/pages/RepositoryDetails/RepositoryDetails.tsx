@@ -1,36 +1,40 @@
-import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft, FolderGit2, ExternalLink, GitBranch, ShieldCheck, Bug,
   FileCode, History, Lock, LockOpen, ChevronRight,
 } from 'lucide-react';
-import { PageHeader, StatusBadge, EmptyState } from '@/components/common/ui';
-import { useData } from '@/context/DataContext';
-import { scans, statusMeta, severityMeta } from '@/data/mock';
-import { getBranchesForRepo, recentCommits } from '@/data/mockExtended';
+import { PageHeader, StatusBadge, EmptyState, SkeletonRows } from '@/components/common/ui';
+import { useAccount, useCanEdit } from '@/context/AuthContext';
+import { severityMeta, statusMeta } from '@/data/status';
+import type { Finding, Page, RepoDetails, Scan } from '@/data/types';
+import { duration, formatDate, location, scoreColor } from '@/lib/format';
+import { useApi } from '@/lib/useApi';
 
 export default function RepositoryDetails() {
   const { repoId } = useParams<{ repoId: string }>();
-  const { repos } = useData();
-  const repo = useMemo(() => repos.find((r) => r.id === repoId || r.name === repoId), [repos, repoId]);
+  const { timezone } = useAccount().preferences;
+  const canEdit = useCanEdit();
+  const { data: repo, error } = useApi<RepoDetails>(`/repositories/${repoId}`, (d) => (d.status === 'running' || d.status === 'queued' ? 5000 : null));
+  const refresh = () => (repo?.status === 'running' || repo?.status === 'queued' ? 5000 : null);
+  const repoScans = useApi<Page<Scan>>(`/scans?repository=${repoId}&limit=5`, refresh).data?.items ?? [];
+  const repoVulns = useApi<Page<Finding>>(`/findings?repository=${repoId}&status=open&limit=5`, refresh).data?.items ?? [];
 
+  if (!repo && !error) return <div className="glass-panel overflow-hidden"><SkeletonRows /></div>;
   if (!repo) {
     return (
       <div className="glass-panel">
         <EmptyState
           icon={FolderGit2}
           title="Repository not found"
-          description="This repository may have been disconnected from the workspace."
+          description={error || 'This repository may have been disconnected from the workspace.'}
           action={<Link to="/repositories" className="btn-secondary">Back to Repositories</Link>}
         />
       </div>
     );
   }
 
-  const repoScans = scans.filter((s) => s.repo === repo.name);
-  const branches = getBranchesForRepo(repo.name);
-  const repoVulns = repoVulnsFor(repo.name);
-  const posture = repo.score >= 85 ? 'Strong' : repo.score >= 70 ? 'Needs attention' : 'At risk';
+  const { branches, commits } = repo.github;
+  const posture = repo.score === null ? 'Not scanned yet' : repo.score >= 85 ? 'Strong' : repo.score >= 70 ? 'Needs attention' : 'At risk';
 
   return (
     <div>
@@ -60,8 +64,8 @@ export default function RepositoryDetails() {
           <div className="flex items-center gap-2 text-xs text-slate-500 mb-2.5">
             <ShieldCheck className="w-3.5 h-3.5" /> Security score
           </div>
-          <p className={`text-3xl font-bold ${repo.score >= 85 ? 'text-emerald-400' : repo.score >= 70 ? 'text-yellow-400' : 'text-red-400'}`}>
-            {repo.score}
+          <p className={`text-3xl font-bold ${scoreColor(repo.score)}`}>
+            {repo.score ?? '—'}
           </p>
           <p className="text-xs text-slate-500 mt-1">{posture}</p>
         </div>
@@ -69,8 +73,8 @@ export default function RepositoryDetails() {
           <div className="flex items-center gap-2 text-xs text-slate-500 mb-2.5">
             <History className="w-3.5 h-3.5" /> Last scan
           </div>
-          <p className="text-sm font-semibold text-white">{repo.lastScan}</p>
-          <p className="text-xs text-slate-500 mt-1">{repoScans.length} scans on record</p>
+          <p className="text-sm font-semibold text-white">{repo.lastScanAt ? formatDate(repo.lastScanAt, timezone) : 'Never'}</p>
+          <p className="text-xs text-slate-500 mt-1">{repo.scanCount} {repo.scanCount === 1 ? 'scan' : 'scans'} on record</p>
         </div>
         <div className="glass-panel p-5">
           <div className="flex items-center gap-2 text-xs text-slate-500 mb-2.5">
@@ -96,34 +100,36 @@ export default function RepositoryDetails() {
             <p className="text-xs text-slate-500 mt-0.5">Branches available for scanning</p>
           </div>
           <div className="divide-y divide-white/[0.04]">
-            {branches.map((b) => (
+            {repo.github.error && <p className="px-5 py-6 text-xs text-yellow-400">{repo.github.error}</p>}
+            {branches.slice(0, 6).map((b) => (
               <div key={b.name} className="flex items-center gap-3 px-5 py-3.5">
                 {b.protected ? <Lock className="w-3.5 h-3.5 text-yellow-400 shrink-0" /> : <LockOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-white font-mono">{b.name}</p>
-                  <p className="text-xs text-slate-500 truncate">{b.lastCommit}</p>
+                  <p className="text-xs text-slate-500 truncate">Latest commit {b.commit}</p>
                 </div>
-                <span className="text-xs text-slate-500 shrink-0">{b.updated}</span>
+                {b.name === repo.branch && <span className="text-xs text-slate-500 shrink-0">default</span>}
               </div>
             ))}
           </div>
           <div className="px-5 pb-4 pt-1">
-            <Link to="/new-scan" className="btn-secondary !py-2 text-xs w-full">Scan a branch</Link>
+            {branches.length > 6 && <p className="text-xs text-slate-500 pb-3">{branches.length - 6}{branches.length === 100 ? '+' : ''} more branches on GitHub</p>}
+            {canEdit && <Link to={`/new-scan?repo=${repo.owner}/${repo.name}`} className="btn-secondary !py-2 text-xs w-full">Scan a branch</Link>}
           </div>
         </div>
 
         <div className="glass-panel overflow-hidden">
           <div className="px-5 py-4 border-b border-white/[0.06]">
             <h3 className="text-sm font-semibold text-white">Recent commits</h3>
-            <p className="text-xs text-slate-500 mt-0.5">Latest changes observed by OSEC</p>
+            <p className="text-xs text-slate-500 mt-0.5">Latest changes on the default branch</p>
           </div>
           <div className="divide-y divide-white/[0.04]">
-            {recentCommits.map((c) => (
+            {commits.map((c) => (
               <div key={c.hash} className="flex items-center gap-3 px-5 py-3.5">
                 <FileCode className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-slate-200 truncate">{c.message}</p>
-                  <p className="text-xs text-slate-500">{c.author} · {c.date}</p>
+                  <p className="text-xs text-slate-500">{c.author} · {formatDate(c.date, timezone, false)}</p>
                 </div>
                 <span className="font-mono text-xs text-slate-400 shrink-0">{c.hash}</span>
               </div>
@@ -147,7 +153,7 @@ export default function RepositoryDetails() {
             <EmptyState icon={History} title="No scans yet" description="This repository has not been scanned." />
           ) : (
             <div className="divide-y divide-white/[0.04]">
-              {repoScans.slice(0, 5).map((s) => (
+              {repoScans.map((s) => (
                 <Link
                   key={s.id}
                   to={`/scans/${s.id}`}
@@ -155,9 +161,9 @@ export default function RepositoryDetails() {
                 >
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-mono text-blue-300">{s.id}</p>
-                    <p className="text-xs text-slate-500">{s.date} · {s.duration}</p>
+                    <p className="text-xs text-slate-500">{formatDate(s.createdAt, timezone)} · {duration(s.startedAt, s.finishedAt)}</p>
                   </div>
-                  <span className={`text-sm font-semibold ${s.score >= 85 ? 'text-emerald-400' : s.score >= 70 ? 'text-yellow-400' : 'text-red-400'}`}>{s.score}</span>
+                  <span className={`text-sm font-semibold ${scoreColor(s.score)}`}>{s.score ?? '—'}</span>
                   <StatusBadge meta={statusMeta[s.status]} />
                   <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                 </Link>
@@ -177,7 +183,7 @@ export default function RepositoryDetails() {
             </Link>
           </div>
           {repoVulns.length === 0 ? (
-            <EmptyState icon={ShieldCheck} title="No open findings" description="This repository currently has no open vulnerabilities." />
+            <EmptyState icon={ShieldCheck} title="No open findings" description={repo.lastScanAt ? 'This repository currently has no open vulnerabilities.' : 'Scan this repository to find out.'} />
           ) : (
             <div className="divide-y divide-white/[0.04]">
               {repoVulns.map((v) => (
@@ -188,7 +194,7 @@ export default function RepositoryDetails() {
                 >
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-white truncate">{v.title}</p>
-                    <p className="text-xs text-slate-500 font-mono">{v.cwe} · {v.file}:{v.line}</p>
+                    <p className="text-xs text-slate-500 font-mono">{v.cve ?? v.cwe ?? v.ruleId} · {location(v)}</p>
                   </div>
                   <StatusBadge meta={severityMeta[v.severity]} />
                 </Link>
@@ -199,28 +205,4 @@ export default function RepositoryDetails() {
       </div>
     </div>
   );
-}
-
-function repoVulnsFor(repoName: string) {
-  const map: Record<string, { id: string; title: string; cwe: string; file: string; line: number; severity: 'critical' | 'high' | 'medium' | 'low' }[]> = {
-    'payment-service': [
-      { id: 'v1', title: 'SQL Injection in user query builder', cwe: 'CWE-89', file: 'src/db/queries.ts', line: 142, severity: 'critical' },
-      { id: 'v5', title: 'TLS certificate verification disabled', cwe: 'CWE-295', file: 'client/http.go', line: 77, severity: 'high' },
-    ],
-    'web-dashboard': [
-      { id: 'v2', title: 'Reflected XSS in search results page', cwe: 'CWE-79', file: 'pages/search.tsx', line: 63, severity: 'critical' },
-    ],
-    'legacy-billing': [
-      { id: 'v3', title: 'Hardcoded API credentials in config', cwe: 'CWE-798', file: 'config/prod.env', line: 8, severity: 'critical' },
-      { id: 'v4', title: 'XML external entity injection in importer', cwe: 'CWE-611', file: 'lib/invoice-parser.java', line: 210, severity: 'high' },
-    ],
-    'api-gateway': [
-      { id: 'v8', title: 'Weak cipher suite negotiated', cwe: 'CWE-16', file: 'config/tls.yaml', line: 19, severity: 'medium' },
-    ],
-    'auth-service': [
-      { id: 'v7', title: 'Missing rate limit on login endpoint', cwe: 'CWE-307', file: 'views/login.py', line: 34, severity: 'medium' },
-      { id: 'v9', title: 'Password hashed with outdated algorithm', cwe: 'CWE-916', file: 'models/user.py', line: 88, severity: 'medium' },
-    ],
-  };
-  return map[repoName] ?? [];
 }

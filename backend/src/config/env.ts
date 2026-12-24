@@ -15,6 +15,7 @@ const result = z
     MONGO_URI: z.string().startsWith('mongodb'),
     JWT_ACCESS_SECRET: hexKey,
     ENCRYPTION_KEY: hexKey,
+    SCANNER_DIR: z.string().default(''), // empty = this server does not run scans
     SMTP_URL: z.string().default('') /* empty = print emails to the console */,
     MAIL_FROM: z.string().default('OSEC <no-reply@osec.local>'),
   })

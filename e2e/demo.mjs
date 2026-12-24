@@ -9,6 +9,12 @@ const account = { name: 'Demo User', workspace: 'Demo Workspace', email: 'demo@e
 const browser = await chromium.launch({ channel: 'chrome', headless: check, slowMo: check ? 0 : 350, args: ['--start-maximized'] });
 const page = await (await browser.newContext({ viewport: check ? { width: 1440, height: 900 } : null })).newPage();
 page.setDefaultTimeout(15_000);
+const REPO = process.env.REPO_URL ?? 'https://github.com/OWASP/NodeGoat';
+const shots = process.env.SHOTS;
+const shot = async (name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+const problems = [];
+page.on('pageerror', (e) => problems.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error' && !/40[19]/.test(m.text())) problems.push(m.text()); });
 
 async function say(kind, text, seconds = 5) {
   await page.evaluate(([kind, text]) => {
@@ -21,7 +27,7 @@ async function say(kind, text, seconds = 5) {
     }
     const tag = document.createElement('b');
     tag.textContent = `${kind}  `;
-    tag.style.color = { WORKS: '#047857', 'SAMPLE DATA': '#b45309' }[kind] ?? '#1d4ed8';
+    tag.style.color = { WORKS: '#047857', 'REAL DATA': '#047857' }[kind] ?? '#1d4ed8';
     box.replaceChildren(tag, text);
   }, [kind, text]);
   console.log(`${kind}: ${text}`);
@@ -50,46 +56,77 @@ try {
     await overview.waitFor();
   }
   await say('WORKS', 'You are signed in. The account is real and saved in the database.');
-  await say('SAMPLE DATA', '1 of 14, Overview: your security score, open issues and recent scans. These numbers are examples for now.', 7);
+  await say('REAL DATA', '1 of 14, Overview: your score, open issues and recent scans. A new workspace starts empty.', 6);
 
-  await open('/new-scan');
-  await page.getByPlaceholder('https://github.com/osec-labs/api-gateway').fill('https://github.com/osec-labs/api-gateway');
-  await btn('Validate Repository').click();
-  await page.getByText('Repository accessible').waitFor();
-  await say('SAMPLE DATA', '2 of 14, New Scan: paste a GitHub link, validate it, choose the checks, then Start Scan.', 7);
-  await btn('Start Scan').click();
-  await say('SAMPLE DATA', 'This progress is only an animation today. Real scanners arrive in phase 6.', 4);
-  await page.getByText('Scan completed successfully').waitFor();
+  if (!process.env.SKIP_SCAN) {
+    await open('/new-scan');
+    await page.getByPlaceholder('https://github.com/owner/repository').fill(REPO);
+    await btn('Validate Repository').click();
+    await page.getByText('Repository accessible').waitFor();
+    await say('REAL DATA', '2 of 14, New Scan: OSEC just asked GitHub about this project. Its real branches are in the list.', 6);
+    await shot('new-scan');
+    await page.locator('main').getByText('Infrastructure as Code').first().waitFor();
+    await btn('Start Scan').click();
+    await say('SCANNING', 'Four real scanners now read the downloaded code: Semgrep, Bandit, Gitleaks and Trivy. This takes about a minute.', 6);
+    await shot('scanning');
+    await page.getByText('Scan completed', { exact: true }).waitFor({ timeout: 300_000 });
+    await say('REAL DATA', 'Done. This score and these findings come from the scanners.', 7);
+    await shot('scan-result');
+    await page.getByRole('link', { name: 'View Results' }).click();
+    await page.getByText('Findings by severity').waitFor();
+    await say('REAL DATA', 'Scan details: every stage, the files with problems, and which policies failed.', 7);
+    await shot('scan-details');
+  }
+
+  await open('/');
+  await page.getByText('Total Repositories').waitFor();
+  await say('REAL DATA', 'Back on Overview: the numbers now include your scan.', 6);
+  await shot('overview');
 
   await open('/repositories');
-  await say('SAMPLE DATA', '3 of 14, Repositories: the GitHub projects OSEC watches. Click one to open it.');
+  await page.locator('main .glass-hover').first().waitFor();
+  await say('REAL DATA', '3 of 14, Repositories: the GitHub projects you connected. Click one to open it.');
+  await shot('repositories');
   await page.locator('main .glass-hover').first().click();
   await page.getByText('Recent commits').waitFor();
-  await say('SAMPLE DATA', 'Repository details: score, branches, commits, scans and open problems for one project.', 6);
+  await say('REAL DATA', 'Repository details: branches and commits come live from GitHub.', 6);
+  await shot('repository');
 
   await open('/scan-history');
-  await say('SAMPLE DATA', '4 of 14, Scan History: every past scan. Search, or filter by status and date.');
-  await page.locator('main tbody a').first().click();
-  await page.getByText('Findings by severity').waitFor();
-  await say('SAMPLE DATA', 'Scan details: the files with problems, and what to do about them.', 6);
+  await page.locator('main tbody a').first().waitFor();
+  await say('REAL DATA', '4 of 14, Scan History: every scan. Search, filter, or export to CSV.');
+  await shot('scan-history');
 
   await open('/vulnerabilities');
-  await say('SAMPLE DATA', '5 of 14, Vulnerabilities: every problem found, from Critical to Low.');
   await page.locator('main tbody tr').first().click();
-  await say('SAMPLE DATA', 'Click a finding to see where it is, why it matters and how to fix it.', 6);
+  await say('REAL DATA', '5 of 14, Vulnerabilities: click a finding to see where it is and how to fix it. You can resolve or ignore it.', 7);
+  await shot('finding');
   await btn('Close').click();
+  await shot('vulnerabilities');
 
   await open('/remediation');
-  await say('SAMPLE DATA', '6 of 14, Remediation Center: step-by-step fixes, and what is still left to do.', 6);
+  await page.locator('main button[aria-expanded], main .glass-panel button').first().waitFor();
+  await say('REAL DATA', '6 of 14, Remediation Center: step-by-step fixes, and what is still left to do.', 6);
+  await shot('remediation');
   await open('/reports');
-  await say('SAMPLE DATA', '7 of 14, Reports: PDF and CSV summaries to share. Downloads come in phase 7.', 6);
+  await page.getByText('Report History').first().waitFor();
+  const pdf = page.waitForEvent('download');
+  await page.locator('main').getByRole('button', { name: /PDF/ }).first().click();
+  await say('REAL DATA', `7 of 14, Reports: a PDF was just made and downloaded (${(await pdf).suggestedFilename()}).`, 6);
+  if (shots) await (await pdf).saveAs(`${shots}/report.pdf`);
+  await shot('reports');
   await open('/pipeline');
-  await page.locator('main button', { hasText: 'Security Analysis' }).click();
-  await say('SAMPLE DATA', '8 of 14, Security Pipeline: click a stage to see why it passed or failed.', 6);
+  await page.locator('main button', { hasText: 'Source Analysis' }).click();
+  await say('REAL DATA', '8 of 14, Security Pipeline: each scan stage by stage, with the scanner output.', 6);
+  await shot('pipeline');
   await open('/policies');
-  await say('SAMPLE DATA', '9 of 14, Policies: your rules, such as "fail if there is any critical issue". Switch them on or off.', 6);
+  await page.getByText('Zero Critical Policy').waitFor();
+  await say('WORKS', '9 of 14, Policies: these rules decide whether a scan passes. Change them or add your own.', 6);
+  await shot('policies');
   await open('/integrations');
-  await say('SAMPLE DATA', '10 of 14, Integrations: GitHub, Slack, Jira, email and more. Nothing is really connected yet.', 6);
+  await page.getByRole('heading', { name: /^Jira/ }).waitFor();
+  await say('WORKS', '10 of 14, Integrations: connect Slack, email or Jira with your own details. Nothing is connected until you do.', 6);
+  await shot('integrations');
 
   await open('/team');
   await page.locator('main tbody tr').first().waitFor();
@@ -102,7 +139,9 @@ try {
   await page.locator('tr', { hasText: 'teammate@example.com' }).waitFor();
   await say('WORKS', '11 of 14, Team & Access: invite people and choose what they may do: Admin, Developer or Viewer.', 7);
   await open('/activity');
-  await say('SAMPLE DATA', '12 of 14, Activity Log: who did what, and when.');
+  await page.locator('main ol li').first().waitFor();
+  await say('REAL DATA', '12 of 14, Activity Log: who did what, and when, including the scan you just saw.');
+  await shot('activity');
 
   await open('/settings');
   await page.locator('main input').nth(2).fill('Security Lead');
@@ -110,16 +149,19 @@ try {
   await page.locator('aside').getByText('Security Lead').waitFor();
   await say('WORKS', '13 of 14, Settings: the job title was just saved. Look at the bottom left.', 6);
   await page.locator('main').getByRole('button', { name: 'Notifications', exact: true }).click();
-  await say('WORKS', 'Notifications: choose your alerts. Choices are saved; the alerts themselves come in phase 8.');
+  await say('WORKS', 'Notifications: choose your alerts. They are sent after scans.');
   await btn('Security').click();
   await say('WORKS', 'Security: turn on two-factor codes or change your password here.');
   await btn('Preferences').click();
-  await say('SAVED ONLY', 'Preferences: layout and timezone are saved, but change nothing on screen until phase 9.');
+  await page.locator('main select').nth(1).selectOption('Local');
+  await btn('Save Changes').click();
+  await say('WORKS', 'Preferences: table spacing and timezone apply on every page. The theme choice has no effect yet.');
 
   await open('/help');
   await say('WORKS', '14 of 14, Help & Docs: guides and common questions, with search.');
   await say('FINISHED', `Your turn: this window is yours to explore. Demo account: ${account.email} / ${account.password}`, 12);
   await page.evaluate(() => document.getElementById('osec-demo')?.remove());
+  if (problems.length) throw new Error(`Browser errors: ${problems.join(' | ')}`);
   console.log('TOUR COMPLETE');
   if (!check) await new Promise((resolve) => { browser.on('disconnected', resolve); page.on('close', resolve); });
 } catch (err) {

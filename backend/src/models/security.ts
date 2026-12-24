@@ -40,9 +40,10 @@ export const Scan = model('Scan', new Schema({
   requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   status: { type: String, enum: scanStatuses, default: 'queued' },
   stages: [stage],
+  findings: [{ type: Schema.Types.ObjectId, ref: 'Finding' }], // what this scan saw
   severityCounts,
   score: { type: Number, min: 0, max: 100, default: null },
-  policyResults: [new Schema({ policy: String, passed: Boolean, detail: String }, { _id: false })],
+  policyResults: [new Schema({ policy: String, passed: Boolean, blocking: Boolean, detail: String }, { _id: false })],
   error: String,
   startedAt: Date,
   finishedAt: Date,
@@ -63,6 +64,8 @@ export const Finding = model('Finding', new Schema({
   cve: String,
   cwe: String,
   file: { type: String, required: true },
+  branch: { type: String, required: true }, // branch it was last seen on
+  publishedAt: Date, // when a dependency advisory became public
   line: Number,
   status: { type: String, enum: ['open', 'resolved', 'ignored'], default: 'open' },
   falsePositiveReason: { type: String, maxlength: 1000 },

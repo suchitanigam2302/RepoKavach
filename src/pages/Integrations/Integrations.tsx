@@ -4,56 +4,75 @@ import {
   Link2, Unlink, Settings2, CheckCircle2, XCircle,
 } from 'lucide-react';
 import { PageHeader, Modal, StatusBadge, ConfirmDialog } from '@/components/common/ui';
-import { useData } from '@/context/DataContext';
+import { Loadable } from '@/components/common/data';
+import { useAccount } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Integration } from '@/data/types';
+import type { IntegrationState } from '@/data/types';
+import { api } from '@/lib/api';
+import { useAction } from '@/lib/useAction';
+import { useApi } from '@/lib/useApi';
 
-const icons: Record<string, typeof Github> = {
-  GitHub: Github,
-  Docker: Container,
-  'GitHub Actions': Workflow,
-  Slack: MessageSquare,
-  Email: Mail,
-  Jira: KanbanSquare,
-};
+interface FieldDef { key: string; label: string; placeholder: string; secret?: boolean }
+interface Definition { id: string; name: string; category: string; description: string; icon: typeof Github; fields?: FieldDef[]; builtIn?: boolean }
+
+/** Cards without fields cannot be connected yet. */
+const definitions: Definition[] = [
+  { id: 'github', name: 'GitHub', category: 'Source Control', icon: Github, builtIn: true, description: 'Reads public repositories, branches and commits. Private repositories are not supported yet.' },
+  { id: 'slack', name: 'Slack', category: 'Notifications', icon: MessageSquare, description: 'Send the result of every scan to a Slack channel.', fields: [
+    { key: 'webhookUrl', label: 'Incoming webhook link', placeholder: 'https://hooks.slack.com/services/…', secret: true },
+  ] },
+  { id: 'email', name: 'Email', category: 'Notifications', icon: Mail, description: 'Alert these people when a scan fails or finds new critical problems.', fields: [
+    { key: 'recipients', label: 'Recipients, separated by commas', placeholder: 'security@company.com' },
+  ] },
+  { id: 'jira', name: 'Jira', category: 'Issue Tracking', icon: KanbanSquare, description: 'Create a ticket for each new critical finding.', fields: [
+    { key: 'site', label: 'Site', placeholder: 'company.atlassian.net' }, { key: 'email', label: 'Account email', placeholder: 'you@company.com' },
+    { key: 'apiToken', label: 'API token', placeholder: 'From your Atlassian account settings', secret: true }, { key: 'project', label: 'Project key', placeholder: 'SEC' },
+  ] },
+  { id: 'docker', name: 'Docker', category: 'Containers', icon: Container, description: 'Scan container images. Not available yet; Dockerfiles are already checked by the IaC module.' },
+  { id: 'actions', name: 'GitHub Actions', category: 'CI/CD', icon: Workflow, description: 'Start scans from your GitHub workflows. Not available yet.' },
+];
 
 export default function Integrations() {
-  const { integrations, toggleIntegration, updateIntegrationConfig } = useData();
+  const state = useApi<IntegrationState[]>('/integrations');
+  const isAdmin = useAccount().role === 'Admin';
+  const { busy, act } = useAction();
   const { toast } = useToast();
-  const [configuring, setConfiguring] = useState<Integration | null>(null);
-  const [pendingToggle, setPendingToggle] = useState<Integration | null>(null);
+  const [configuring, setConfiguring] = useState<(Definition & { connected: boolean }) | null>(null);
+  const [pendingToggle, setPendingToggle] = useState<Definition | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
 
-  const openConfig = (i: Integration) => {
-    setConfiguring(i);
-    setDraft(Object.fromEntries((i.config ?? []).map((c) => [c.label, c.value])));
+  const openConfig = (d: Definition, saved?: IntegrationState) => {
+    setConfiguring({ ...d, connected: saved?.connected ?? false });
+    setDraft({ ...saved?.settings });
   };
 
-  const saveConfig = () => {
+  const saveConfig = () => act(async () => {
     if (!configuring) return;
-    Object.entries(draft).forEach(([label, value]) => updateIntegrationConfig(configuring.id, label, value));
-    if (!configuring.connected) toggleIntegration(configuring.id);
-    toast('success', `${configuring.name} connected`, 'Your configuration has been saved and the integration is now active.');
+    await api.put(`/integrations/${configuring.id}`, draft);
+    toast('success', `${configuring.name} connected`, 'The connection was tested and works.');
     setConfiguring(null);
-  };
+    await state.reload();
+  });
 
-  const disconnect = (i: Integration) => {
-    toggleIntegration(i.id);
-    toast('info', `${i.name} disconnected`, 'No further data will be exchanged with this integration.');
-    setPendingToggle(null);
-  };
+  const disconnect = (d: Definition) => act(async () => {
+    await api.delete(`/integrations/${d.id}`);
+    toast('info', `${d.name} disconnected`, 'OSEC no longer sends anything to it.');
+    await state.reload();
+  });
 
   return (
     <div>
       <PageHeader
         breadcrumb={['Dashboard', 'Integrations']}
         title="Integrations"
-        subtitle="Connect OSEC to your source control, CI/CD and notification tools."
+        subtitle="Send scan results to the tools your team already uses."
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {integrations.map((i) => {
-          const Icon = icons[i.name] ?? Link2;
+      <Loadable state={state}>{(saved) => <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {definitions.map((d) => {
+          const integration = saved.find((s) => s.kind === d.id);
+          const i = { ...d, connected: d.builtIn || (integration?.connected ?? false) };
+          const Icon = d.icon;
           return (
             <div key={i.id} className="glass-panel glass-hover p-5 flex flex-col">
               <div className="flex items-start justify-between mb-4">
@@ -65,7 +84,7 @@ export default function Integrations() {
                 <StatusBadge
                   meta={i.connected
                     ? { label: 'Connected', text: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', dot: 'bg-emerald-400' }
-                    : { label: 'Not connected', text: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30', dot: 'bg-slate-400' }}
+                    : { label: d.fields ? 'Not connected' : 'Not available yet', text: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30', dot: 'bg-slate-400' }}
                 />
               </div>
 
@@ -75,40 +94,40 @@ export default function Integrations() {
               </h3>
               <p className="text-xs text-slate-400 mt-1.5 leading-relaxed flex-1">{i.description}</p>
 
-              {i.connected && i.config && (
+              {i.connected && i.fields && (
                 <div className="mt-4 space-y-1.5">
-                  {i.config.map((c) => (
-                    <div key={c.label} className="flex items-center justify-between text-xs">
-                      <span className="text-slate-500">{c.label}</span>
-                      <span className="font-medium text-slate-300">{c.value}</span>
+                  {i.fields.map((f) => (
+                    <div key={f.key} className="flex items-center justify-between gap-3 text-xs">
+                      <span className="text-slate-500 shrink-0">{f.label}</span>
+                      <span className="font-medium text-slate-300 truncate">{f.secret ? 'Saved securely' : integration?.settings[f.key]}</span>
                     </div>
                   ))}
                 </div>
               )}
 
-              <div className="flex items-center gap-2 mt-5 pt-4 border-t border-white/[0.05]">
+              {i.fields && isAdmin && <div className="flex items-center gap-2 mt-5 pt-4 border-t border-white/[0.05]">
                 {i.connected ? (
                   <>
-                    <button className="btn-secondary flex-1 !py-2 text-xs" onClick={() => openConfig(i)}>
+                    <button className="btn-secondary flex-1 !py-2 text-xs" onClick={() => openConfig(d, integration)}>
                       <Settings2 className="w-3.5 h-3.5" /> Configure
                     </button>
                     <button
                       className="btn-secondary !py-2 text-xs !text-red-400 hover:!bg-red-500/10"
-                      onClick={() => setPendingToggle(i)}
+                      onClick={() => setPendingToggle(d)}
                     >
                       <Unlink className="w-3.5 h-3.5" /> Disconnect
                     </button>
                   </>
                 ) : (
-                  <button className="btn-primary flex-1 !py-2 text-xs" onClick={() => openConfig(i)}>
+                  <button className="btn-primary flex-1 !py-2 text-xs" onClick={() => openConfig(d, integration)}>
                     <Link2 className="w-3.5 h-3.5" /> Connect
                   </button>
                 )}
-              </div>
+              </div>}
             </div>
           );
         })}
-      </div>
+      </div>}</Loadable>
 
       <Modal
         open={!!configuring}
@@ -117,8 +136,8 @@ export default function Integrations() {
         footer={
           <>
             <button className="btn-secondary" onClick={() => setConfiguring(null)}>Cancel</button>
-            <button className="btn-primary" onClick={saveConfig}>
-              {configuring?.connected ? 'Save Changes' : 'Connect'}
+            <button className="btn-primary" onClick={saveConfig} disabled={busy}>
+              {busy ? 'Testing…' : configuring?.connected ? 'Save Changes' : 'Connect'}
             </button>
           </>
         }
@@ -133,19 +152,22 @@ export default function Integrations() {
                 : <XCircle className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />}
               <p className="text-xs text-slate-400">
                 {configuring.connected
-                  ? `This integration is currently active. Changes apply to future scans immediately.`
-                  : `Provide the details below to activate the ${configuring.name} integration. Credentials are stored encrypted.`}
+                  ? 'This integration is active. Leave a hidden field empty to keep its saved value.'
+                  : `OSEC tests the connection before saving it. Tokens and webhook links are stored encrypted.`}
               </p>
             </div>
-            {(configuring.config ?? []).map((c) => (
-              <div key={c.label}>
-                <label className="block text-xs font-medium text-slate-400 mb-1.5">{c.label}</label>
+            {(configuring.fields ?? []).map((f) => (
+              <label key={f.key} className="block">
+                <span className="block text-xs font-medium text-slate-400 mb-1.5">{f.label}</span>
                 <input
-                  value={draft[c.label] ?? ''}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, [c.label]: e.target.value }))}
+                  type={f.secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  placeholder={f.placeholder}
+                  value={draft[f.key] ?? ''}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
                   className="input-field"
                 />
-              </div>
+              </label>
             ))}
           </div>
         )}
@@ -154,7 +176,7 @@ export default function Integrations() {
       <ConfirmDialog
         open={!!pendingToggle}
         onClose={() => setPendingToggle(null)}
-        onConfirm={() => pendingToggle && disconnect(pendingToggle)}
+        onConfirm={() => { if (pendingToggle) void disconnect(pendingToggle); setPendingToggle(null); }}
         title={`Disconnect ${pendingToggle?.name ?? ''}?`}
         message="OSEC will stop exchanging data with this service. Your configuration will be kept in case you reconnect later."
         confirmLabel="Disconnect"

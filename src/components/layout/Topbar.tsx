@@ -5,8 +5,8 @@ import { useApp } from '@/context/AppContext';
 import { useAccount, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { errorMessage } from '@/lib/api';
-import { initialsOf } from '@/lib/format';
-import { useData } from '@/context/DataContext';
+import { initialsOf, timeAgo } from '@/lib/format';
+import { useRepos } from '@/context/DataContext';
 import { useNotifications } from '@/context/NotificationContext';
 import { navItems } from './Sidebar';
 import type { AppNotification } from '@/data/types';
@@ -173,7 +173,7 @@ function NotificationRow({
       <Link to={n.link} onClick={() => { onRead(); onClose(); }} className="flex-1 min-w-0">
         <p className={`text-xs leading-snug ${n.read ? 'text-slate-300' : 'text-white font-medium'}`}>{n.title}</p>
         <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{n.message}</p>
-        <p className="text-[10px] text-slate-600 mt-1">{n.time}</p>
+        <p className="text-[10px] text-slate-600 mt-1">{timeAgo(n.createdAt)}</p>
       </Link>
       <button
         onClick={onRemove}
@@ -189,7 +189,7 @@ function NotificationRow({
 
 function GlobalSearch() {
   const { searchOpen, setSearchOpen } = useApp();
-  const { repos } = useData();
+  const repos = useRepos().data ?? [];
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -236,7 +236,7 @@ function GlobalSearch() {
             <SearchResult key={p.to} to={p.to} label={p.label} type="Page" onNavigate={() => setSearchOpen(false)} />
           ))}
           {repoMatches.map((r) => (
-            <SearchResult key={r.id} to="/repositories" label={r.name} type="Repository" onNavigate={() => setSearchOpen(false)} />
+            <SearchResult key={r.id} to={`/repositories/${r.id}`} label={r.name} type="Repository" onNavigate={() => setSearchOpen(false)} />
           ))}
         </div>
       </div>

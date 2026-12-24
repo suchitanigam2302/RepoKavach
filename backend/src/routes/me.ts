@@ -54,7 +54,7 @@ me.patch('/preferences', async (req, res) => {
   const body = parse(z.object({
     theme: z.enum(['dark', 'light', 'system']),
     density: z.enum(['comfortable', 'compact']),
-    timezone: z.enum(['UTC', 'CET', 'EST']),
+    timezone: z.enum(['Local', 'UTC', 'CET', 'EST']),
     sessionAlerts: z.boolean(),
     notify: z.object({ critical: z.boolean(), digest: z.boolean(), pipeline: z.boolean(), weekly: z.boolean() }).partial(),
   }).partial(), req.body);

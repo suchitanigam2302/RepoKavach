@@ -101,10 +101,10 @@ export default function Settings() {
           <div className="p-6 space-y-3">
             <SectionHeader icon={Bell} title="Notification preferences" desc="Choose which events trigger a notification." />
             {([
-              ['critical', 'Critical vulnerability alerts', 'Immediate email when a critical finding is confirmed.'],
-              ['digest', 'Daily digest', 'Summary of all scan activity at 09:00 each day.'],
-              ['pipeline', 'Pipeline results', 'Notify me when a pipeline run fails its security gate.'],
-              ['weekly', 'Weekly posture report', 'Weekly summary of your security score trend.'],
+              ['critical', 'Critical vulnerability alerts', 'Email me when a scan finds new critical problems.'],
+              ['digest', 'Daily digest', 'Summary of all scan activity by email each day after 09:00 UTC.'],
+              ['pipeline', 'Pipeline results', 'Email me when a scan fails its policies or cannot finish.'],
+              ['weekly', 'Weekly posture report', 'Summary by email every Monday.'],
             ] as const).map(([key, title, desc]) => (
               <div key={key} className="flex items-center gap-4 px-4 py-3.5 rounded-lg bg-white/[0.02] border border-white/[0.04]">
                 <div className="flex-1">
@@ -167,7 +167,7 @@ export default function Settings() {
                 <Select
                   value={prefs.timezone}
                   onChange={(v) => setPrefs((p) => ({ ...p, timezone: v as typeof p.timezone }))}
-                  options={[{ value: 'UTC', label: 'UTC' }, { value: 'CET', label: 'CET (Berlin)' }, { value: 'EST', label: 'EST (New York)' }]}
+                  options={[{ value: 'Local', label: "This device's time" }, { value: 'UTC', label: 'UTC' }, { value: 'CET', label: 'CET (Berlin)' }, { value: 'EST', label: 'EST (New York)' }]}
                 />
               </Labeled>
             </div>

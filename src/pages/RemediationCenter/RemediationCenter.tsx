@@ -1,14 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   Wrench, CheckCircle2, Circle, CircleDot, MapPin, ChevronDown, ChevronUp,
   ClipboardCheck, Clock, Filter,
 } from 'lucide-react';
 import { PageHeader, EmptyState, StatusBadge } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
+import { Loadable, Pager } from '@/components/common/data';
+import { useCanEdit } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { remediations as seedRemediations } from '@/data/mockExtended';
-import { severityMeta } from '@/data/mock';
-import type { RemediationItem } from '@/data/types';
+import { severityMeta } from '@/data/status';
+import type { Finding, FindingPage, RemediationStatus } from '@/data/types';
+import { api } from '@/lib/api';
+import { location } from '@/lib/format';
+import { useAction } from '@/lib/useAction';
+import { query as toQuery, useApi, useDebounced } from '@/lib/useApi';
+
+const LIMIT = 20;
 
 const statusMetaMap = {
   unresolved: { label: 'Unresolved', text: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30', dot: 'bg-red-400' },
@@ -16,7 +23,7 @@ const statusMetaMap = {
   resolved: { label: 'Resolved', text: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', dot: 'bg-emerald-400' },
 } as const;
 
-const effortTone: Record<RemediationItem['effort'], string> = {
+const effortTone: Record<Finding['remediation']['effort'], string> = {
   'Quick fix': 'text-emerald-400',
   Moderate: 'text-yellow-400',
   'Major refactor': 'text-red-400',
@@ -24,39 +31,24 @@ const effortTone: Record<RemediationItem['effort'], string> = {
 
 export default function RemediationCenter() {
   const { toast } = useToast();
-  const [items, setItems] = useState<RemediationItem[]>(seedRemediations);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('unresolved');
   const [severityFilter, setSeverityFilter] = useState('all');
-  const [expanded, setExpanded] = useState<string | null>(seedRemediations[0]?.id ?? null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const canEdit = useCanEdit();
+  const { busy, act } = useAction();
+  const filter = (set: (v: string) => void) => (v: string) => { set(v); setPage(1); };
+  const state = useApi<FindingPage>(`/findings${toQuery({
+    q: useDebounced(query), severity: severityFilter, remediation: statusFilter === 'all' ? 'any' : statusFilter, page, limit: LIMIT,
+  })}`);
+  const counts = state.data?.remediationCounts ?? { unresolved: 0, 'in-progress': 0, resolved: 0 };
 
-  const updateStatus = (id: string, status: RemediationItem['status']) => {
-    setItems((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-    const item = items.find((r) => r.id === id);
-    toast(
-      status === 'resolved' ? 'success' : 'info',
-      `Marked ${statusMetaMap[status].label.toLowerCase()}`,
-      item ? `${item.cve !== '—' ? item.cve : item.cwe} — ${item.title}` : undefined
-    );
-  };
-
-  const filtered = useMemo(
-    () =>
-      items.filter((r) => {
-        if (statusFilter !== 'all' && r.status !== statusFilter) return false;
-        if (severityFilter !== 'all' && r.severity !== severityFilter) return false;
-        const q = query.toLowerCase();
-        if (q && !`${r.title} ${r.cve} ${r.cwe} ${r.repo} ${r.file}`.toLowerCase().includes(q)) return false;
-        return true;
-      }),
-    [items, query, statusFilter, severityFilter]
-  );
-
-  const counts = {
-    unresolved: items.filter((r) => r.status === 'unresolved').length,
-    'in-progress': items.filter((r) => r.status === 'in-progress').length,
-    resolved: items.filter((r) => r.status === 'resolved').length,
-  };
+  const updateStatus = (item: Finding, status: RemediationStatus) => act(async () => {
+    await api.patch(`/findings/${item.id}`, { remediation: status });
+    toast(status === 'resolved' ? 'success' : 'info', `Marked ${statusMetaMap[status].label.toLowerCase()}`, item.title);
+    await state.reload();
+  });
 
   return (
     <div>
@@ -73,7 +65,7 @@ export default function RemediationCenter() {
           return (
             <button
               key={s}
-              onClick={() => setStatusFilter(statusFilter === s ? 'all' : s)}
+              onClick={() => filter(setStatusFilter)(statusFilter === s ? 'all' : s)}
               className={`glass-panel glass-hover p-5 text-left ${statusFilter === s ? `ring-1 ${m.border}` : ''}`}
             >
               <div className="flex items-center justify-between mb-3">
@@ -90,10 +82,10 @@ export default function RemediationCenter() {
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3 mb-6">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search CVE, CWE, file or repo..." className="sm:max-w-xs" />
+        <SearchInput value={query} onChange={filter(setQuery)} placeholder="Search CVE, CWE, file or repo..." className="sm:max-w-xs" />
         <Select
           value={statusFilter}
-          onChange={setStatusFilter}
+          onChange={filter(setStatusFilter)}
           options={[
             { value: 'all', label: 'All statuses' },
             { value: 'unresolved', label: 'Unresolved' },
@@ -104,7 +96,7 @@ export default function RemediationCenter() {
         />
         <Select
           value={severityFilter}
-          onChange={setSeverityFilter}
+          onChange={filter(setSeverityFilter)}
           options={[
             { value: 'all', label: 'All severities' },
             { value: 'critical', label: 'Critical' },
@@ -115,23 +107,24 @@ export default function RemediationCenter() {
           className="sm:w-40"
         />
         <p className="text-xs text-slate-500 self-center sm:ml-auto flex items-center gap-1.5">
-          <Filter className="w-3.5 h-3.5" /> {filtered.length} of {items.length} shown
+          <Filter className="w-3.5 h-3.5" /> {state.data?.total ?? 0} found
         </p>
       </div>
 
-      {filtered.length === 0 ? (
+      <Loadable state={state}>{({ items, total }) => items.length === 0 ? (
         <div className="glass-panel">
           <EmptyState
             icon={Wrench}
             title="No remediation items found"
-            description="Nothing matches the current filters. All clear in this category."
+            description="Nothing matches these filters. Items appear here when a scan finds something to fix."
           />
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map((r) => {
+          {items.map((r) => {
             const m = severityMeta[r.severity];
-            const sm = statusMetaMap[r.status];
+            const status = r.remediation.status;
+            const sm = statusMetaMap[status];
             const open = expanded === r.id;
             return (
               <div key={r.id} className="glass-panel overflow-hidden">
@@ -149,11 +142,11 @@ export default function RemediationCenter() {
                       <span className={`badge ${sm.bg} ${sm.border} ${sm.text}`}>{sm.label}</span>
                     </div>
                     <p className="text-xs text-slate-500 mt-1.5 font-mono">
-                      {r.cve !== '—' ? `${r.cve} · ` : ''}{r.cwe} · {r.repo} · <MapPin className="w-3 h-3 inline" /> {r.file}:{r.line}
+                      {[r.cve, r.cwe, r.repo].filter(Boolean).join(' · ')} · <MapPin className="w-3 h-3 inline" /> {location(r)}
                     </p>
                   </div>
                   <div className="hidden sm:flex flex-col items-end gap-1.5 shrink-0">
-                    <span className={`text-xs font-medium ${effortTone[r.effort]}`}>{r.effort}</span>
+                    <span className={`text-xs font-medium ${effortTone[r.remediation.effort]}`}>{r.remediation.effort}</span>
                     {open ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
                   </div>
                 </button>
@@ -162,20 +155,20 @@ export default function RemediationCenter() {
                   <div className="px-5 pb-5 pt-1 border-t border-white/[0.04]">
                     <div className="mt-4 rounded-lg bg-blue-500/[0.06] border border-blue-500/20 px-4 py-3">
                       <p className="text-xs font-semibold text-blue-300 uppercase tracking-wider mb-1">Suggested fix</p>
-                      <p className="text-sm text-slate-300">{r.suggestedFix}</p>
+                      <p className="text-sm text-slate-300">{r.remediation.suggestedFix}</p>
                     </div>
 
                     <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mt-5 mb-3 flex items-center gap-2">
                       <ClipboardCheck className="w-3.5 h-3.5" /> Remediation steps
                     </p>
                     <ol className="space-y-2">
-                      {r.steps.map((step) => (
-                        <li key={step.id} className="flex items-start gap-3 px-4 py-3 rounded-lg bg-white/[0.02] border border-white/[0.04]">
+                      {r.remediation.steps.map((step, i) => (
+                        <li key={i} className="flex items-start gap-3 px-4 py-3 rounded-lg bg-white/[0.02] border border-white/[0.04]">
                           <span className="w-5 h-5 rounded-full bg-surface-700 text-[10px] font-bold text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
-                            {step.order}
+                            {i + 1}
                           </span>
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm text-slate-300">{step.instruction}</p>
+                            <p className="text-sm text-slate-300 break-words">{step.instruction}</p>
                             {step.code && (
                               <pre className="mt-2 px-3 py-2 rounded bg-surface-950/80 border border-white/[0.05] font-mono text-[11px] text-emerald-300 overflow-x-auto">
                                 {step.code}
@@ -187,30 +180,31 @@ export default function RemediationCenter() {
                     </ol>
 
                     <div className="flex flex-wrap items-center gap-3 mt-5 pt-4 border-t border-white/[0.05]">
-                      {r.status !== 'resolved' && (
-                        <button className="btn-primary !py-2 text-xs" onClick={() => updateStatus(r.id, 'resolved')}>
+                      {canEdit && status !== 'resolved' && (
+                        <button className="btn-primary !py-2 text-xs" disabled={busy} onClick={() => updateStatus(r, 'resolved')}>
                           <CheckCircle2 className="w-3.5 h-3.5" /> Mark Resolved
                         </button>
                       )}
-                      {r.status === 'unresolved' && (
-                        <button className="btn-secondary !py-2 text-xs" onClick={() => updateStatus(r.id, 'in-progress')}>
+                      {canEdit && status === 'unresolved' && (
+                        <button className="btn-secondary !py-2 text-xs" disabled={busy} onClick={() => updateStatus(r, 'in-progress')}>
                           <Clock className="w-3.5 h-3.5" /> Start Remediation
                         </button>
                       )}
-                      {r.status !== 'unresolved' && (
-                        <button className="btn-secondary !py-2 text-xs" onClick={() => updateStatus(r.id, 'unresolved')}>
+                      {canEdit && status !== 'unresolved' && (
+                        <button className="btn-secondary !py-2 text-xs" disabled={busy} onClick={() => updateStatus(r, 'unresolved')}>
                           Reopen
                         </button>
                       )}
-                      <span className="text-xs text-slate-500 sm:ml-auto">Effort estimate: <span className={effortTone[r.effort]}>{r.effort}</span></span>
+                      <span className="text-xs text-slate-500 sm:ml-auto">Effort estimate: <span className={effortTone[r.remediation.effort]}>{r.remediation.effort}</span></span>
                     </div>
                   </div>
                 )}
               </div>
             );
           })}
+          <Pager page={page} total={total} limit={LIMIT} onChange={setPage} />
         </div>
-      )}
+      )}</Loadable>
     </div>
   );
 }

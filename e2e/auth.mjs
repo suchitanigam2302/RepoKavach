@@ -71,9 +71,8 @@ try {
       assert.equal(new URL(page.url()).pathname, `/${p}`);
     }
   });
-  await step('notification panel buttons work', async () => {
+  await step('a new account has no notifications', async () => {
     await page.locator('header').getByLabel('Notifications').click();
-    await page.getByRole('button', { name: 'Mark all read' }).click();
     await page.getByText('Notifications', { exact: true }).last().waitFor();
     assert.equal(await page.getByRole('button', { name: 'Mark all read' }).isDisabled(), true);
     await page.locator('header').getByLabel('Notifications').click();

@@ -3,30 +3,41 @@ import { Download, FileText, FileSpreadsheet, ShieldCheck, FolderGit2 } from 'lu
 import { PageHeader, EmptyState } from '@/components/common/ui';
 import { SearchInput, Select, Collapsible } from '@/components/common/controls';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import { Loadable } from '@/components/common/data';
+import { useAccount, useCanEdit } from '@/context/AuthContext';
+import { useRepos } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
-import { reportHistory, repos, vulnerabilities, severityMeta } from '@/data/mock';
+import { severityMeta } from '@/data/status';
+import type { DashboardStats, ReportSummary } from '@/data/types';
+import { api, download } from '@/lib/api';
+import { formatDate, scoreColor } from '@/lib/format';
+import { useAction } from '@/lib/useAction';
+import { useApi } from '@/lib/useApi';
 
-const repoStats = repos.slice(0, 6).map((r) => ({
-  name: r.name,
-  score: r.score,
-  findings: r.openIssues,
-}));
+const DAYS = 90;
 
 export default function Reports() {
   const { toast } = useToast();
+  const { timezone } = useAccount().preferences;
+  const canEdit = useCanEdit();
+  const { busy, act } = useAction();
   const [query, setQuery] = useState('');
   const [format, setFormat] = useState('all');
+  const repos = useRepos().data ?? [];
+  const history = useApi<ReportSummary[]>('/reports');
+  const stats = useApi<DashboardStats>(`/dashboard?days=${DAYS}`).data;
+  const scanned = repos.filter((r) => r.score !== null);
+  const repoStats = scanned.slice(0, 6).map((r) => ({ name: r.name, score: r.score, findings: r.openIssues }));
+  const [now] = useState(() => new Date());
+  const from = new Date(now.getTime() - DAYS * 86_400_000).toISOString();
 
-  const filtered = reportHistory.filter((r) => {
-    if (!r.name.toLowerCase().includes(query.toLowerCase())) return false;
-    if (format !== 'all' && r.format !== format) return false;
-    return true;
+  /** Builds a new report from current data, keeps it in the history and downloads it. */
+  const create = (fmt: 'PDF' | 'CSV', repository?: string) => act(async () => {
+    const { data } = await api.post<{ id: string }>('/reports', { format: fmt, repository, days: DAYS }, { timeout: 120_000 });
+    await download(`/reports/${data.id}/download`);
+    toast('success', `${fmt} report ready`, 'It was downloaded and saved in Report History.');
+    await history.reload();
   });
-
-  const download = (name: string, fmt: string) =>
-    toast('success', `${fmt} report generated`, `${name} has been queued for download.`);
-
-  const criticalCount = vulnerabilities.filter((v) => v.severity === 'critical').length;
 
   return (
     <div>
@@ -34,12 +45,12 @@ export default function Reports() {
         breadcrumb={['Dashboard', 'Reports']}
         title="Reports"
         subtitle="Security audit summaries, statistics and exportable reports."
-        actions={
+        actions={canEdit &&
           <>
-            <button className="btn-secondary" onClick={() => download('Q3 Security Audit — Full', 'CSV')}>
+            <button className="btn-secondary" disabled={busy} onClick={() => create('CSV')}>
               <FileSpreadsheet className="w-4 h-4" /> Export CSV
             </button>
-            <button className="btn-primary" onClick={() => download('Q3 Security Audit — Full', 'PDF')}>
+            <button className="btn-primary" disabled={busy} onClick={() => create('PDF')}>
               <FileText className="w-4 h-4" /> Download PDF
             </button>
           </>
@@ -49,47 +60,49 @@ export default function Reports() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
         <div className="glass-panel p-6 lg:col-span-1">
           <h3 className="text-sm font-semibold text-white mb-1">Security Audit Summary</h3>
-          <p className="text-xs text-slate-500 mb-5">Q3 2025 · July 1 – September 14</p>
+          <p className="text-xs text-slate-500 mb-5">{formatDate(from, timezone, false)} – {formatDate(now.toISOString(), timezone, false)}</p>
           <div className="text-center py-2">
-            <p className="text-5xl font-bold text-emerald-400">86</p>
+            <p className={`text-5xl font-bold ${scoreColor(stats?.score ?? null)}`}>{stats?.score ?? '—'}</p>
             <p className="text-xs text-slate-500 uppercase tracking-wider mt-1">Overall security score</p>
           </div>
           <div className="mt-6 space-y-3">
             {[
-              ['Critical vulnerabilities', String(criticalCount), 'text-red-400'],
-              ['Open findings', String(vulnerabilities.filter((v) => v.status === 'open').length), 'text-yellow-400'],
-              ['Resolved this quarter', String(vulnerabilities.filter((v) => v.status === 'resolved').length), 'text-emerald-400'],
-              ['Repositories audited', '24', 'text-blue-400'],
+              ['Critical vulnerabilities', stats?.findings.severities.critical, 'text-red-400'],
+              ['Open findings', stats?.findings.open, 'text-yellow-400'],
+              [`Resolved in ${DAYS} days`, stats?.findings.resolved, 'text-emerald-400'],
+              ['Repositories scanned', scanned.length, 'text-blue-400'],
             ].map(([k, v, c]) => (
               <div key={k} className="flex items-center justify-between text-sm">
                 <span className="text-slate-400">{k}</span>
-                <span className={`font-semibold ${c}`}>{v}</span>
+                <span className={`font-semibold ${c}`}>{v ?? '—'}</span>
               </div>
             ))}
           </div>
           <div className="mt-6 flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-emerald-500/[0.06] border border-emerald-500/20">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <ShieldCheck className={`w-4 h-4 shrink-0 mt-0.5 ${stats?.highRiskRepositories ? 'text-red-400' : 'text-emerald-400'}`} />
             <p className="text-xs text-slate-400">
-              Score improved by 12 points quarter-over-quarter. Two repositories remain below the 70-point gate.
+              {!stats?.scans.completed ? 'Run a scan to fill this summary.' : stats.highRiskRepositories ? `${stats.highRiskRepositories} of ${scanned.length} scanned repositories score below 70.` : 'No scanned repository scores below 70.'}
             </p>
           </div>
         </div>
 
         <div className="glass-panel p-6 lg:col-span-2">
           <h3 className="text-sm font-semibold text-white mb-1">Vulnerability Statistics</h3>
-          <p className="text-xs text-slate-500 mb-4">Severity mix across the scanned fleet</p>
+          <p className="text-xs text-slate-500 mb-4">Open findings, and scores by repository</p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
             {(['critical', 'high', 'medium', 'low'] as const).map((sev) => (
               <div key={sev} className={`rounded-lg border px-3 py-3.5 text-center ${severityMeta[sev].bg} ${severityMeta[sev].border}`}>
                 <p className={`text-2xl font-bold ${severityMeta[sev].text}`}>
-                  {vulnerabilities.filter((v) => v.severity === sev).length}
+                  {stats?.findings.severities[sev] ?? '—'}
                 </p>
                 <p className="text-[10px] uppercase tracking-wider text-slate-500 mt-0.5">{severityMeta[sev].label}</p>
               </div>
             ))}
           </div>
           <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
+            {repoStats.length === 0 ? (
+              <EmptyState icon={FolderGit2} title="No scanned repositories" description="Repository scores appear here after a scan." />
+            ) : <ResponsiveContainer width="100%" height="100%">
               <BarChart data={repoStats} margin={{ top: 0, right: 0, left: -25, bottom: 0 }}>
                 <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
                 <XAxis dataKey="name" tick={{ fill: '#64748B', fontSize: 10 }} axisLine={false} tickLine={false} interval={0} angle={-16} dy={8} height={44} />
@@ -98,31 +111,32 @@ export default function Reports() {
                 <Bar dataKey="score" name="Security score" fill="#3B82F6" radius={[4, 4, 0, 0]} maxBarSize={38} />
                 <Bar dataKey="findings" name="Open findings" fill="#F87171" radius={[4, 4, 0, 0]} maxBarSize={38} />
               </BarChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer>}
           </div>
         </div>
       </div>
 
       <Collapsible title="Repository-wise reports" defaultOpen={false}>
         <div className="space-y-2">
-          {repoStats.map((r) => (
-            <div key={r.name} className="flex items-center gap-4 px-4 py-3 rounded-lg bg-white/[0.02] border border-white/[0.04]">
+          {repos.length === 0 && <p className="text-xs text-slate-500">No repositories connected.</p>}
+          {repos.map((r) => (
+            <div key={r.id} className="flex items-center gap-4 px-4 py-3 rounded-lg bg-white/[0.02] border border-white/[0.04]">
               <FolderGit2 className="w-4 h-4 text-blue-400 shrink-0" />
               <span className="text-sm font-medium text-white flex-1 min-w-0 truncate">{r.name}</span>
-              <span className="text-xs text-slate-400 hidden sm:block">Score {r.score}</span>
-              <span className="text-xs text-red-400 w-20 text-right">{r.findings} findings</span>
-              <button
-                onClick={() => download(r.name, 'PDF')}
-                className="text-xs font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1"
+              <span className="text-xs text-slate-400 hidden sm:block">Score {r.score ?? '—'}</span>
+              <span className="text-xs text-red-400 w-20 text-right">{r.openIssues} findings</span>
+              {canEdit && <><button
+                disabled={busy} onClick={() => create('PDF', r.id)}
+                className="disabled:opacity-50 text-xs font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1"
               >
                 <Download className="w-3.5 h-3.5" /> PDF
               </button>
               <button
-                onClick={() => download(r.name, 'CSV')}
-                className="text-xs font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1"
+                disabled={busy} onClick={() => create('CSV', r.id)}
+                className="disabled:opacity-50 text-xs font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1"
               >
                 <Download className="w-3.5 h-3.5" /> CSV
-              </button>
+              </button></>}
             </div>
           ))}
         </div>
@@ -148,7 +162,9 @@ export default function Reports() {
             />
           </div>
         </div>
-        {filtered.length === 0 ? (
+        <Loadable state={history}>{(reports) => {
+          const filtered = reports.filter((r) => r.name.toLowerCase().includes(query.toLowerCase()) && (format === 'all' || r.format === format));
+          return filtered.length === 0 ? (
           <EmptyState icon={FileText} title="No reports found" description="Adjust your search or generate a new report above." />
         ) : (
           <div className="overflow-x-auto">
@@ -173,13 +189,13 @@ export default function Reports() {
                         {r.name}
                       </span>
                     </td>
-                    <td className="table-cell text-xs text-slate-400">{r.period}</td>
+                    <td className="table-cell text-xs text-slate-400">{formatDate(r.periodStart, timezone, false)} – {formatDate(r.periodEnd, timezone, false)}</td>
                     <td className="table-cell text-xs text-slate-400">{r.repos} / {r.scans}</td>
-                    <td className="table-cell font-semibold text-emerald-400">{r.score}</td>
+                    <td className="table-cell font-semibold"><span className={scoreColor(r.score)}>{r.score ?? '—'}</span></td>
                     <td className="table-cell font-semibold text-red-400">{r.critical}</td>
-                    <td className="table-cell text-xs text-slate-400">{r.createdAt}</td>
+                    <td className="table-cell text-xs text-slate-400">{formatDate(r.createdAt, timezone)}</td>
                     <td className="table-cell">
-                      <button onClick={() => download(r.name, r.format)} className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300">
+                      <button disabled={busy} onClick={() => act(() => download(`/reports/${r.id}/download`))} className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300">
                         <Download className="w-3.5 h-3.5" /> Download
                       </button>
                     </td>
@@ -188,7 +204,8 @@ export default function Reports() {
               </tbody>
             </table>
           </div>
-        )}
+          );
+        }}</Loadable>
       </div>
     </div>
   );

@@ -5,22 +5,31 @@ import {
 } from 'lucide-react';
 import { PageHeader, StatusBadge, EmptyState, Modal, ConfirmDialog, Spinner } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
-import { useData } from '@/context/DataContext';
+import { Loadable } from '@/components/common/data';
+import { useAccount, useCanEdit } from '@/context/AuthContext';
+import { useRepos } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
-import { statusMeta } from '@/data/mock';
+import { statusMeta } from '@/data/status';
 import type { Repo } from '@/data/types';
-
-const languages = ['TypeScript', 'Go', 'Python', 'Kotlin', 'Java', 'HCL'];
+import { api } from '@/lib/api';
+import { formatDate, scoreColor } from '@/lib/format';
+import { useAction } from '@/lib/useAction';
 
 function langColor(lang: string) {
   const map: Record<string, string> = {
-    TypeScript: '#3B82F6', Go: '#22D3EE', Python: '#FBBF24', Kotlin: '#A78BFA', Java: '#F87171', HCL: '#34D399',
+    TypeScript: '#3B82F6', JavaScript: '#FACC15', Go: '#22D3EE', Python: '#FBBF24', Kotlin: '#A78BFA', Java: '#F87171', HCL: '#34D399',
   };
   return map[lang] ?? '#64748B';
 }
 
 export default function Repositories() {
-  const { repos, addRepo, removeRepo } = useData();
+  const state = useRepos();
+  const repos = useMemo(() => state.data ?? [], [state.data]);
+  const languages = useMemo(() => [...new Set(repos.map((r) => r.language))].sort(), [repos]);
+  const canEdit = useCanEdit();
+  const { timezone } = useAccount().preferences;
+  const { busy: saving, act } = useAction();
+  const lastScan = (r: Repo) => (r.lastScanAt ? formatDate(r.lastScanAt, timezone) : 'Never');
   const navigate = useNavigate();
   const { toast } = useToast();
   const [query, setQuery] = useState('');
@@ -30,12 +39,11 @@ export default function Repositories() {
   const [addOpen, setAddOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Repo | null>(null);
   const [newUrl, setNewUrl] = useState('');
-  const [saving, setSaving] = useState(false);
 
   const filtered = useMemo(
     () =>
       repos.filter((r) => {
-        if (!r.name.toLowerCase().includes(query.toLowerCase())) return false;
+        if (!`${r.owner}/${r.name}`.toLowerCase().includes(query.toLowerCase())) return false;
         if (statusFilter !== 'all' && r.status !== statusFilter) return false;
         if (langFilter !== 'all' && r.language !== langFilter) return false;
         return true;
@@ -43,21 +51,19 @@ export default function Repositories() {
     [repos, query, statusFilter, langFilter]
   );
 
-  const handleAdd = () => {
-    const name = newUrl.trim().split('/').slice(-1)[0];
-    if (!name) return;
-    setSaving(true);
-    window.setTimeout(() => {
-      addRepo({
-        name, owner: 'osec-labs', language: 'TypeScript', branch: 'main',
-        lastScan: 'Never scanned', score: 0, status: 'queued', openIssues: 0,
-      });
-      setSaving(false);
-      setAddOpen(false);
-      setNewUrl('');
-      toast('success', 'Repository added', `${name} is now connected and queued for its first scan.`);
-    }, 900);
-  };
+  const handleAdd = () => act(async () => {
+    const { data } = await api.post<Repo>('/repositories', { url: newUrl });
+    setAddOpen(false);
+    setNewUrl('');
+    toast('success', 'Repository added', `${data.name} is connected. Start its first scan from New Scan.`);
+    await state.reload();
+  });
+
+  const remove = (repo: Repo) => act(async () => {
+    await api.delete(`/repositories/${repo.id}`);
+    toast('info', 'Repository removed', `${repo.name} is no longer monitored.`);
+    await state.reload();
+  });
 
   return (
     <div>
@@ -65,7 +71,7 @@ export default function Repositories() {
         breadcrumb={['Dashboard', 'Repositories']}
         title="Repositories"
         subtitle="Connected GitHub repositories monitored by OSEC."
-        actions={
+        actions={canEdit &&
           <button className="btn-primary" onClick={() => setAddOpen(true)}>
             <Plus className="w-4 h-4" /> Add Repository
           </button>
@@ -82,7 +88,8 @@ export default function Repositories() {
             { value: 'passed', label: 'Passed' },
             { value: 'warning', label: 'Warning' },
             { value: 'failed', label: 'Failed' },
-            { value: 'queued', label: 'Queued' },
+            { value: 'error', label: 'Error' },
+            { value: 'unscanned', label: 'Not scanned' },
           ]}
           className="sm:w-40"
         />
@@ -106,13 +113,13 @@ export default function Repositories() {
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      <Loadable state={state}>{() => filtered.length === 0 ? (
         <div className="glass-panel">
           <EmptyState
             icon={FolderGit2}
-            title="No repositories found"
-            description="Try adjusting your search or filters, or connect a new repository to start scanning."
-            action={<button className="btn-primary" onClick={() => setAddOpen(true)}><Plus className="w-4 h-4" /> Add Repository</button>}
+            title={repos.length ? 'No repositories found' : 'No repositories yet'}
+            description={repos.length ? 'Try adjusting your search or filters.' : 'Connect a public GitHub repository to start scanning.'}
+            action={canEdit && <button className="btn-primary" onClick={() => setAddOpen(true)}><Plus className="w-4 h-4" /> Add Repository</button>}
           />
         </div>
       ) : view === 'grid' ? (
@@ -132,6 +139,7 @@ export default function Repositories() {
                       href={`https://github.com/${r.owner}/${r.name}`}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
                       className="text-[11px] text-slate-500 hover:text-blue-400 inline-flex items-center gap-1"
                     >
                       {r.owner}/{r.name} <ExternalLink className="w-3 h-3" />
@@ -149,11 +157,11 @@ export default function Repositories() {
                 <span className="text-slate-600">•</span>
                 <span>{r.branch}</span>
               </div>
-              <p className="text-xs text-slate-500 mb-4">Last scan: {r.lastScan}</p>
+              <p className="text-xs text-slate-500 mb-4">Last scan: {lastScan(r)}</p>
 
               <div className="mt-auto flex items-center justify-between pt-3 border-t border-white/[0.05]">
                 <div>
-                  <p className="text-lg font-bold text-white leading-none">{r.score}</p>
+                  <p className={`text-lg font-bold leading-none ${scoreColor(r.score)}`}>{r.score ?? '—'}</p>
                   <p className="text-[10px] text-slate-500 mt-0.5">Security score</p>
                 </div>
                 <div className="text-right">
@@ -162,13 +170,13 @@ export default function Repositories() {
                   </p>
                   <p className="text-[10px] text-slate-500">open issues</p>
                 </div>
-                <button
+                {canEdit && <button
                   onClick={(e) => { e.stopPropagation(); setPendingDelete(r); }}
                   className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
                   aria-label={`Remove ${r.name}`}
                 >
                   <Trash2 className="w-4 h-4" />
-                </button>
+                </button>}
                 <ChevronRight className="w-4 h-4 text-slate-600" />
               </div>
             </div>
@@ -193,7 +201,7 @@ export default function Repositories() {
                 {filtered.map((r) => (
                   <tr key={r.id} className="hover:bg-white/[0.02] transition-colors">
                     <td className="table-cell">
-                      <span className="font-medium text-white">{r.name}</span>
+                      <button className="font-medium text-white hover:text-blue-300" onClick={() => navigate(`/repositories/${r.id}`)}>{r.name}</button>
                       <span className="block text-xs text-slate-500">{r.owner}</span>
                     </td>
                     <td className="table-cell">
@@ -203,17 +211,17 @@ export default function Repositories() {
                       </span>
                     </td>
                     <td className="table-cell text-xs font-mono">{r.branch}</td>
-                    <td className="table-cell text-xs text-slate-400">{r.lastScan}</td>
-                    <td className="table-cell font-semibold">{r.score}</td>
+                    <td className="table-cell text-xs text-slate-400">{lastScan(r)}</td>
+                    <td className="table-cell font-semibold">{r.score ?? '—'}</td>
                     <td className="table-cell"><StatusBadge meta={statusMeta[r.status]} /></td>
                     <td className="table-cell">
-                      <button
+                      {canEdit && <button
                         onClick={() => setPendingDelete(r)}
                         className="p-1.5 rounded text-slate-500 hover:text-red-400 transition-colors"
                         aria-label={`Remove ${r.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 ))}
@@ -221,7 +229,7 @@ export default function Repositories() {
             </table>
           </div>
         </div>
-      )}
+      )}</Loadable>
 
       <Modal
         open={addOpen}
@@ -240,24 +248,21 @@ export default function Repositories() {
         <input
           value={newUrl}
           onChange={(e) => setNewUrl(e.target.value)}
-          placeholder="https://github.com/osec-labs/new-service"
+          placeholder="https://github.com/owner/repository"
           className="input-field"
         />
-        <p className="text-xs text-slate-500 mt-3">The OSEC GitHub App needs read access to scan this repository.</p>
+        <p className="text-xs text-slate-500 mt-3">Public repositories only for now.</p>
       </Modal>
 
       <ConfirmDialog
         open={!!pendingDelete}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) {
-            removeRepo(pendingDelete.id);
-            toast('info', 'Repository removed', `${pendingDelete.name} is no longer monitored.`);
-          }
+          if (pendingDelete) void remove(pendingDelete);
           setPendingDelete(null);
         }}
         title="Remove repository?"
-        message={`${pendingDelete?.name ?? ''} will be disconnected and its scan history will no longer appear in OSEC. This cannot be undone.`}
+        message={`${pendingDelete?.name ?? ''} will be disconnected, and its scans and findings will be deleted from OSEC. This cannot be undone.`}
         confirmLabel="Remove"
       />
     </div>

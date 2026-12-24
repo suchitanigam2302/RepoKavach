@@ -1,12 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   ScrollText, ScanSearch, FolderGit2, FileBarChart, ShieldCheck, Users,
   Blocks, Bug, Download,
 } from 'lucide-react';
 import { PageHeader, EmptyState, Tabs } from '@/components/common/ui';
 import { SearchInput } from '@/components/common/controls';
-import { activityLog } from '@/data/mockExtended';
-import type { ActivityType } from '@/data/types';
+import { Loadable, Pager } from '@/components/common/data';
+import { useAccount } from '@/context/AuthContext';
+import type { ActivityEntry, ActivityType, Page } from '@/data/types';
+import { download } from '@/lib/api';
+import { formatDate, initialsOf, timeAgo } from '@/lib/format';
+import { useAction } from '@/lib/useAction';
+import { query as toQuery, useApi, useDebounced } from '@/lib/useApi';
+
+const LIMIT = 25;
 
 const typeMeta: Record<ActivityType, { icon: typeof ScanSearch; label: string; cls: string }> = {
   scan: { icon: ScanSearch, label: 'Scan', cls: 'text-blue-400 bg-blue-500/10 border-blue-500/25' },
@@ -22,22 +29,14 @@ export default function ActivityLog() {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
 
-  const typeCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: activityLog.length };
-    activityLog.forEach((a) => { counts[a.type] = (counts[a.type] ?? 0) + 1; });
-    return counts;
-  }, []);
-
-  const filtered = useMemo(
-    () =>
-      activityLog.filter((a) => {
-        if (tab !== 'all' && a.type !== tab) return false;
-        const q = query.toLowerCase();
-        if (q && !`${a.actor} ${a.action} ${a.target}`.toLowerCase().includes(q)) return false;
-        return true;
-      }),
-    [query, tab]
-  );
+  const [page, setPage] = useState(1);
+  const { timezone } = useAccount().preferences;
+  const { busy, act } = useAction();
+  const filters = { q: useDebounced(query), type: tab };
+  const state = useApi<Page<ActivityEntry> & { counts: Partial<Record<ActivityType, number>> }>(`/activity${toQuery({ ...filters, page, limit: LIMIT })}`, () => 15_000);
+  const typeCounts = state.data?.counts ?? {};
+  const all = Object.values(typeCounts).reduce((sum, n) => sum + n, 0);
+  const filter = (set: (v: string) => void) => (v: string) => { set(v); setPage(1); };
 
   return (
     <div>
@@ -46,7 +45,7 @@ export default function ActivityLog() {
         title="Activity Log"
         subtitle="A chronological trail of scans, repository changes, reports and policy edits."
         actions={
-          <button className="btn-secondary" onClick={() => window.alert('Log export is simulated in this prototype.')}>
+          <button className="btn-secondary" disabled={busy} onClick={() => act(() => download(`/activity/export${toQuery(filters)}`))}>
             <Download className="w-4 h-4" /> Export Log
           </button>
         }
@@ -56,35 +55,38 @@ export default function ActivityLog() {
         <div className="px-5 pt-1">
           <Tabs
             tabs={[
-              { id: 'all', label: 'All', count: typeCounts.all },
+              { id: 'all', label: 'All', count: all },
               { id: 'scan', label: 'Scans', count: typeCounts.scan ?? 0 },
               { id: 'repository', label: 'Repositories', count: typeCounts.repository ?? 0 },
               { id: 'report', label: 'Reports', count: typeCounts.report ?? 0 },
               { id: 'policy', label: 'Policies', count: typeCounts.policy ?? 0 },
               { id: 'team', label: 'Team', count: typeCounts.team ?? 0 },
+              { id: 'vulnerability', label: 'Findings', count: typeCounts.vulnerability ?? 0 },
+              { id: 'integration', label: 'Integrations', count: typeCounts.integration ?? 0 },
             ]}
             active={tab}
-            onChange={setTab}
+            onChange={filter(setTab)}
           />
         </div>
         <div className="px-5 py-4 border-b border-white/[0.06]">
-          <SearchInput value={query} onChange={setQuery} placeholder="Search by user, action or target..." className="sm:max-w-xs" />
+          <SearchInput value={query} onChange={filter(setQuery)} placeholder="Search by user, action or target..." className="sm:max-w-xs" />
         </div>
 
-        {filtered.length === 0 ? (
+        <Loadable state={state}>{({ items, total }) => items.length === 0 ? (
           <EmptyState
             icon={ScrollText}
             title="No activity found"
             description="Nothing matches your search or the selected category."
           />
         ) : (
+          <>
           <ol className="relative px-5 py-4">
-            {filtered.map((a, i) => {
+            {items.map((a, i) => {
               const tm = typeMeta[a.type];
               const Icon = tm.icon;
               return (
                 <li key={a.id} className="relative flex items-start gap-4 pb-5 last:pb-0">
-                  {i < filtered.length - 1 && (
+                  {i < items.length - 1 && (
                     <span className="absolute left-[19px] top-11 bottom-0 w-px bg-white/[0.06]" aria-hidden />
                   )}
                   <span className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${tm.cls}`}>
@@ -97,17 +99,19 @@ export default function ActivityLog() {
                     </p>
                     <p className="text-xs text-slate-500 mt-1">
                       <span className={`badge !px-1.5 !py-0.5 !text-[10px] ${tm.cls}`}>{tm.label}</span>
-                      <span className="ml-2 align-middle">{a.time}</span>
+                      <span className="ml-2 align-middle" title={formatDate(a.createdAt, timezone)}>{timeAgo(a.createdAt)}</span>
                     </p>
                   </div>
                   <span className="hidden sm:flex w-8 h-8 rounded-full bg-gradient-to-br from-surface-700 to-surface-800 border border-white/[0.08] items-center justify-center text-[10px] font-bold text-slate-300 shrink-0 mt-1">
-                    {a.initials}
+                    {initialsOf(a.actor)}
                   </span>
                 </li>
               );
             })}
           </ol>
-        )}
+          <Pager page={page} total={total} limit={LIMIT} onChange={setPage} />
+          </>
+        )}</Loadable>
       </div>
     </div>
   );

@@ -43,7 +43,7 @@ describe('database schemas', () => {
   it('deduplicates findings by fingerprint', async () => {
     const finding = {
       workspace: id(), repository: id(), firstScan: id(), lastScan: id(), fingerprint: 'f1',
-      scanner: 'semgrep' as const, ruleId: 'r', title: 't', severity: 'high' as const, file: 'a.js',
+      scanner: 'semgrep' as const, ruleId: 'r', title: 't', severity: 'high' as const, file: 'a.js', branch: 'main',
     };
     await Finding.create(finding);
     await expect(Finding.create(finding)).rejects.toMatchObject(duplicate);

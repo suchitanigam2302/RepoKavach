@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAccount } from '@/context/AuthContext';
 import { DataProvider } from '@/context/DataContext';
 import { NotificationProvider } from '@/context/NotificationContext';
 import { AppRoutes } from '@/routes/AppRoutes';
@@ -7,12 +8,13 @@ import { Topbar } from './Topbar';
 
 /** Everything behind sign-in. */
 export function AppShell() {
+  const { density } = useAccount().preferences;
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
     <DataProvider>
       <NotificationProvider>
-        <div className="min-h-screen bg-surface-950 relative">
+        <div className={`min-h-screen bg-surface-950 relative ${density === 'compact' ? 'compact' : ''}`}>
           <div
             className="pointer-events-none fixed inset-0 opacity-60"
             style={{
