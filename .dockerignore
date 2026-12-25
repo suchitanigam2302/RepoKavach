@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+.git
+.github
+.localdb
+**/.localdb
+backups
+coverage
+docs
+e2e
+backend/tests
+*.log
+vite.demo.config.ts
