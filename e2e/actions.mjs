@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
+import { confirmEmail, openPage } from './app.mjs';
 
 const base = process.env.BASE_URL ?? 'http://localhost:5180';
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -14,7 +15,7 @@ page.on('console', (m) => { if (m.type() === 'error' && !/status of 4\d\d/.test(
 const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
 const btn = (name) => page.getByRole('button', { name, exact: true });
 const text = (t) => page.locator('main').getByText(t).first();
-const open = async (path) => { await page.locator(`aside a[href="${path}"]`).click(); await page.locator('main h1').waitFor(); };
+const open = (path) => openPage(page, path);
 const csv = async (click) => {
   const wait = page.waitForEvent('download');
   await click();
@@ -32,10 +33,15 @@ try {
   await step('new workspace is empty', async () => {
     await page.goto(`${base}/register`);
     await page.getByLabel('Full name').fill('Tester');
+    await page.getByLabel('Organization name').fill('Demo Company');
     await page.getByLabel('Workspace name').fill('Actions');
-    await page.getByLabel('Work email').fill(`actions${Date.now()}@example.com`);
+    const email = `actions${Date.now()}@example.com`;
+    await page.getByLabel('Work email').fill(email);
     await page.getByLabel('Password').fill('correct horse 1');
     await btn('Create workspace').click();
+    await page.locator('main h1').waitFor();
+    await confirmEmail(page, email);
+    await open('/');
     await text('No scans yet').waitFor();
     for (const [path, message] of [['/repositories', 'No repositories yet'], ['/scan-history', 'No scans found'], ['/pipeline', 'No pipeline runs yet'], ['/reports', 'No scanned repositories']]) {
       await open(path);

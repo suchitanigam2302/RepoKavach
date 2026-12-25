@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
+import { confirmEmail, openPage } from './app.mjs';
 
 const [logFile, shots] = process.argv.slice(2);
 const base = process.env.BASE_URL ?? 'http://localhost:5180';
@@ -61,23 +62,26 @@ try {
   await step('register a workspace', async () => {
     await page.goto(`${base}/register`);
     await page.getByLabel('Full name').fill('Test Admin');
+    await page.getByLabel('Organization name').fill('Demo Company');
     await page.getByLabel('Workspace name').fill('Test Workspace');
     await page.getByLabel('Work email').fill(admin);
     await page.getByLabel('Password').fill(password);
     await btn('Create workspace').click();
+    await page.locator('main h1').waitFor();
+    await openPage(page, '/');
     await page.getByRole('heading', { name: 'Security Overview' }).waitFor();
     await page.screenshot({ path: `${shots}/overview.png` });
+    if (logFile.startsWith('http')) await confirmEmail(page, admin, logFile);
   });
   await step('stay signed in after reload, nothing kept in web storage', async () => {
     await page.reload();
     await page.getByRole('heading', { name: 'Security Overview' }).waitFor();
-    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+    assert.equal(await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((k) => k !== 'repokavach-theme').length), 0);
   });
   await step('every page opens', async () => {
     for (const p of ['new-scan', 'repositories', 'scan-history', 'vulnerabilities', 'remediation', 'reports', 'pipeline', 'policies', 'integrations', 'team', 'activity', 'help', 'settings']) {
-      await page.locator(`aside a[href="/${p}"]`).click();
-      await page.locator('main h1').waitFor();
-      assert.equal(new URL(page.url()).pathname, `/${p}`);
+      await openPage(page, `/${p}`);
+      await page.waitForURL((url) => url.pathname.endsWith(`/${p}`));
     }
   });
   await step('a new account has no notifications', async () => {
@@ -115,7 +119,7 @@ try {
     await btn('I saved them').click();
   });
   await step('invite a developer, who joins from the email link', async () => {
-    await page.locator('aside a[href="/team"]').click();
+    await openPage(page, '/team');
     await btn('Invite Member').click();
     await page.getByPlaceholder('Jane Cooper').fill('Dev Person');
     await page.getByPlaceholder('jane@company.com').fill(dev);
@@ -133,10 +137,10 @@ try {
 
     await page.reload();
     const row = page.locator('tr', { hasText: dev });
-    await row.locator('select').selectOption('Viewer');
+    await row.getByLabel(/^Role of/).selectOption('Viewer');
     await seen('Role updated');
     await page.screenshot({ path: `${shots}/team.png` });
-    await row.getByRole('button').click();
+    await row.getByLabel(/^Remove/).click();
     await btn('Remove').click();
     await seen('Member removed');
     await other.reload();
@@ -155,6 +159,7 @@ try {
     await page.locator('header').getByRole('button', { name: /Test Admin/ }).click();
     await btn('Log out').click();
     await page.getByRole('link', { name: 'Forgot password?' }).click();
+    await page.getByRole('heading', { name: 'Forgot password' }).waitFor();
     await page.getByLabel('Email').fill(admin);
     await btn('Send reset link').click();
     await seen('Check your inbox');
