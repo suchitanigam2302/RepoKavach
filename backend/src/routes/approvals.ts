@@ -13,7 +13,7 @@ approvals.get('/settings', async (req, res) => { res.json(await settingsOf(req.a
 
 const hours = z.number().int().min(1).max(720);
 
-approvals.put('/settings', requireRole('Admin'), async (req, res) => {
+approvals.put('/settings', requireRole('Admin', 'security'), async (req, res) => {
   const body = parse(z.object({
     criticalHours: hours, highHours: hours, otherHours: hours, pipelineHours: hours, reminderHours: hours, escalationHours: hours, escalate: z.boolean(),
   }), req.body);

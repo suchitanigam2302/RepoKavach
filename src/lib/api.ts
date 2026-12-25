@@ -5,6 +5,8 @@ import { noticeOutage } from './connection';
 let accessToken: string | null = null;
 let onSignedOut: () => void = () => {};
 let onForbidden: () => void = () => {};
+let workspace: string | null = null;
+let onWorkspaceChanged: () => void = () => {};
 
 export const setAccessToken = (token: string | null) => { accessToken = token; };
 export const setSignedOutHandler = (handler: () => void) => { onSignedOut = handler; };
@@ -12,10 +14,15 @@ export const setSignedOutHandler = (handler: () => void) => { onSignedOut = hand
 /** Called when the server refuses a request, because the role may have changed since the page was opened. */
 export const setForbiddenHandler = (handler: () => void) => { onForbidden = handler; };
 
+/** The workspace this tab shows. The server refuses a request if another tab has switched to a different one, so nothing happens in the wrong place. */
+export const setShownWorkspace = (id: string | null) => { workspace = id; };
+export const setWorkspaceChangedHandler = (handler: () => void) => { onWorkspaceChanged = handler; };
+
 export const api = axios.create({ baseURL: '/api/v1', timeout: 30_000 });
 
 api.interceptors.request.use((config) => {
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
+  if (workspace) config.headers['X-Workspace'] = workspace;
   return config;
 });
 
@@ -35,6 +42,7 @@ const isUnauthorized = (error: unknown) => error instanceof AxiosError && error.
 api.interceptors.response.use(undefined, async (error: AxiosError) => {
   noticeOutage(error);
   if (error.response?.status === 403 && accessToken) onForbidden();
+  if (errorCode(error) === 'workspace_changed') onWorkspaceChanged();
   const request = error.config as (InternalAxiosRequestConfig & { retried?: boolean }) | undefined;
   if (!isUnauthorized(error) || !request || request.retried || request.url?.startsWith('/auth/')) throw error;
   request.retried = true;
@@ -59,11 +67,11 @@ export function errorMessage(error: unknown): string {
   return body?.details?.[0]?.message ?? body?.message ?? 'Could not reach the RepoKavach server. Please try again.';
 }
 
-/** Saves a file from the API. A plain link would not carry the sign-in token. */
-export async function download(path: string) {
+/** Saves a file from the API. A plain link would not carry the sign-in token. With a body it is sent as a POST request. */
+export async function download(path: string, body?: object) {
   let response;
   try {
-    response = await api.get<Blob>(path, { responseType: 'blob', timeout: 120_000 });
+    response = await api.request<Blob>({ url: path, method: body ? 'post' : 'get', data: body, responseType: 'blob', timeout: body ? 600_000 : 120_000 });
   } catch (error) {
     // The error arrives as a file too. Turn it back into a readable message.
     if (error instanceof AxiosError && error.response?.data instanceof Blob) error.response.data = JSON.parse(await error.response.data.text());

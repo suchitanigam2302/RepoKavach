@@ -12,6 +12,7 @@ import { SearchInput, Select } from '@/components/common/controls';
 import { Loadable, Pager } from '@/components/common/data';
 import { useCanEdit } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { ThreatBadge } from '@/components/common/Threat';
 import { approvalStates, remediationMeta, severityMeta } from '@/data/status';
 import type { ApprovalState, Finding, FindingPage, RemediationStatus } from '@/data/types';
 import { api } from '@/lib/api';
@@ -175,6 +176,7 @@ export default function RemediationCenter() {
                       <p className="text-sm font-semibold text-white">{r.title}</p>
                       <StatusBadge meta={m} />
                       <span className={`badge ${sm.bg} ${sm.border} ${sm.text}`}>{sm.label}</span>
+                      <ThreatBadge threat={r.threat} />
                       <DeadlineBadges deadline={r.review?.deadline} />
                     </div>
                     <p className="text-xs text-slate-500 mt-1.5 font-mono">

@@ -1,12 +1,12 @@
 import { Schema, model } from 'mongoose';
-import { ref, text, workspaceRef } from './shared.js';
+import { owned, ref, text } from './shared.js';
 
 /** awaiting → approved or declined by the user. approved and running end as done or failed. */
 export const actionStatuses = ['awaiting', 'approved', 'running', 'done', 'failed', 'declined'] as const;
 
 /** One chat with the AI agent. Only the person who started it can see it. */
 export const AgentConversation = model('AgentConversation', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   user: ref('User'),
   title: text(100),
   /** Everything said and done, as JSON. Gemini needs its own steps back exactly as it sent them. */
@@ -18,7 +18,7 @@ export const AgentConversation = model('AgentConversation', new Schema({
 
 /** Every tool the agent used or asked to use. Kept when the conversation is deleted. */
 export const AgentAction = model('AgentAction', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   user: ref('User'),
   userName: text(100),
   conversation: ref('AgentConversation'),

@@ -2,6 +2,7 @@ import type { InferSchemaType, Types } from 'mongoose';
 import { logger } from '../config/logger.js';
 import { Finding, Membership, Notification, Repository, Scan, User } from '../models/index.js';
 import { mandatorySeverities } from '../models/shared.js';
+import { inOrganization } from '../models/tenant.js';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logActivity } from './activity.js';
 import { afterStep, managersOf, newDeadline, nextStep, presentDeadline, sendReminder, settingsOf } from './approvals.js';
@@ -31,7 +32,7 @@ export const historyEntry = (entry: { actor: string; action: 'submitted' | 'appr
 async function reviewersOf(workspace: Types.ObjectId, submitter: Types.ObjectId, level = 0) {
   const members = await Membership.find({ workspace }).lean();
   const above = managersOf(members, members.find((m) => m.user.equals(submitter)));
-  const allowed = (m: (typeof members)[number]) => !m.user.equals(submitter) && m.role !== 'Viewer';
+  const allowed = (m: (typeof members)[number]) => !m.user.equals(submitter) && m.role !== 'Viewer' && m.active !== false;
   const senior = above.map((m, i) => ({ m, level: `N+${i + 1}` })).slice(1).filter(({ m }) => allowed(m)).map(({ m, level: name }) => ({ level: name, users: [m.user] }));
   const admins = members.filter((m) => m.role === 'Admin' && allowed(m) && !(senior.length && above.includes(m))).map((m) => m.user);
   const levels = senior.length && !admins.length ? senior : [...senior, { level: 'Admin', users: admins }];
@@ -126,25 +127,25 @@ export async function decideClosure(id: string, decision: { approve: boolean; co
 
 /** Reminds the approvers of waiting evidence, and asks the next level when the deadline is missed. The worker calls this. */
 export async function remindClosures(now = new Date()) {
-  for (const f of await Finding.find({ 'remediation.status': 'pending-approval' }).lean()) {
+  for (const f of await Finding.find({ 'remediation.status': 'pending-approval' }).lean()) await inOrganization(f.organization, async () => {
     try {
       const closure = f.remediation?.closure;
-      if (!closure) continue;
+      if (!closure) return;
       const same = { _id: f._id, 'remediation.status': 'pending-approval' as const, 'remediation.closure.submittedAt': closure.submittedAt };
       const path = 'remediation.closure.deadline';
       const deadline = closure.deadline;
       if (!deadline) { // submitted before deadlines existed: the time starts now
         await Finding.updateOne({ ...same, [path]: null }, { $set: { [path]: await newDeadline(f.workspace, f.severity, now) } });
-        continue;
+        return;
       }
       const { levels, at } = await reviewersOf(f.workspace, closure.submittedBy, deadline.level);
       const current = { ...deadline, level: at }; // the reporting line may have become shorter
       const step = nextStep(current, await settingsOf(f.workspace), levels.length, now);
-      if (!step) continue;
+      if (!step) return;
       const next = afterStep(current, step, now);
       // Marking first means that two servers cannot both send it, and that a decision made meanwhile wins.
       const claimed = await Finding.updateOne({ ...same, [`${path}.lastAt`]: deadline.lastAt }, { $set: { [path]: next } });
-      if (!claimed.modifiedCount) continue;
+      if (!claimed.modifiedCount) return;
       const first = step === 'escalated' || !deadline.overdueAt;
       const asked = step === 'escalated' ? levels[next.level]!.users : levels.slice(0, at + 1).flatMap((l) => l.users);
       await sendReminder({
@@ -155,5 +156,5 @@ export async function remindClosures(now = new Date()) {
     } catch (err) {
       logger.error({ err, finding: String(f._id) }, 'Could not send approval reminders');
     }
-  }
+  });
 }

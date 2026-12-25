@@ -7,6 +7,7 @@ import { logActivity } from '../services/activity.js';
 import { fetchBranches, fetchCommits, parseRepoUrl } from '../services/github.js';
 import { requireDocker } from '../services/docker.js';
 import { tokenFor } from '../services/githubAccess.js';
+import { nextRun } from '../services/scanSchedule.js';
 import { connectRepository, readRepository, removeRepository } from '../services/scans.js';
 import { logName, requireShared, visibleRepos } from '../services/visibility.js';
 import { findImage, imageName } from '../scanners/docker.js';
@@ -33,6 +34,7 @@ async function present(list: (InferSchemaType<typeof Repository.schema> & { _id:
   return list.map((r) => ({
     id: String(r._id), name: r.name, owner: r.owner, language: r.language, branch: r.defaultBranch, private: r.private, shared: r.shared !== false,
     source: !r.githubAccountId ? 'link' : r.githubUser ? 'personal' : 'organization', image: r.image ?? null,
+    schedule: r.schedule?.every ? { every: r.schedule.every, nextAt: r.schedule.nextAt ?? null } : null,
     lastScanAt: r.lastScanAt ?? null, score: r.score ?? null, status: statusOf.get(String(r._id)) ?? 'unscanned', openIssues: issuesOf.get(String(r._id)) ?? 0,
   }));
 }
@@ -99,6 +101,18 @@ repositories.delete('/:id/webhook', developer, async (req, res) => {
   await Repository.updateOne({ _id: repo._id }, { $unset: { webhook: 1 } });
   await logActivity(repo.workspace, req.auth!.user, { type: 'integration', action: 'turned off automatic pipelines for', target: logName(repo) });
   res.status(204).end();
+});
+
+/** Scans the default branch once a day or week, so that newly published vulnerabilities are found in code that does not change. */
+repositories.put('/:id/schedule', developer, async (req, res) => {
+  const { id } = parse(z.object({ id: objectId }), req.params);
+  const { every } = parse(z.object({ every: z.enum(['off', 'daily', 'weekly']) }), req.body);
+  const { workspace, user } = req.auth!;
+  const schedule = every === 'off' ? null : { every, nextAt: nextRun('daily') };
+  const repo = await Repository.findOneAndUpdate({ _id: id, workspace }, schedule ? { $set: { schedule } } : { $unset: { schedule: 1 } }).lean();
+  if (!repo) throw notFound('Repository');
+  await logActivity(workspace, user, { type: 'repository', action: every === 'off' ? 'turned off scheduled scans of' : `turned on ${every} scans of`, target: logName(repo) });
+  res.json({ schedule });
 });
 
 /** Links an image of this server's Docker. From then on it can be scanned, and every pipeline of the repository has to. */

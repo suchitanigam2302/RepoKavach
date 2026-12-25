@@ -1,5 +1,9 @@
 import type { InferSchemaType, Types } from 'mongoose';
 import { GithubAccount, GithubOrganization, Membership, Repository, User } from '../models/index.js';
+import { isActive } from '../models/shared.js';
+import { organizationOf } from '../models/tenant.js';
+import { requireRepositoryRoom } from './plans.js';
+import { acrossOrganizations } from '../models/tenant.js';
 import { decrypt, encrypt, seal } from '../utils/crypto.js';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { isDuplicate } from './accounts.js';
@@ -43,7 +47,7 @@ function checkState(state: string, m: Member) {
   throw badRequest('This GitHub sign-in has expired or was started elsewhere. Please connect again.');
 }
 
-const stored = (g: Grant) => ({ secrets: encrypt(JSON.stringify(g.tokens)), expiresAt: g.expiresAt });
+const stored = (g: Grant) => ({ secrets: encrypt(JSON.stringify(g.tokens)), expiresAt: g.expiresAt, refreshingUntil: null });
 const tokensOf = (a: { secrets?: string | null }) => (a.secrets ? (JSON.parse(decrypt(a.secrets)) as Tokens) : null);
 
 export async function finishConnection(m: Member, code: string, state: string) {
@@ -77,7 +81,7 @@ async function endAccount(a: AccountDoc, whole: boolean) {
     if (!fresh) return false;
     access = fresh.tokens.access;
   }
-  const elsewhere = await GithubAccount.exists({ githubId: a.githubId, status: 'active' });
+  const elsewhere = await acrossOrganizations(() => GithubAccount.exists({ githubId: a.githubId, status: 'active' }));
   return endGrant(access, whole && !elsewhere ? 'grant' : 'token');
 }
 
@@ -93,15 +97,28 @@ const revoke = (id: Types.ObjectId, secrets?: string | null) =>
 
 /** GitHub accepts a refresh token once, so requests that need a new one at the same moment share it. */
 const refreshing = new Map<string, Promise<string>>();
+const REFRESH_MS = 15_000; // longer than a request to GitHub may take
 
 async function refresh(id: Types.ObjectId): Promise<string> {
   const account = await GithubAccount.findOne({ _id: id, status: 'active' }).select('+secrets').lean();
   const tokens = account && tokensOf(account);
   if (!account || !tokens) throw denied(ENDED);
   if (!account.expiresAt || account.expiresAt.getTime() > Date.now() + 5 * 60_000) return tokens.access; // refreshed meanwhile
-  const grant = tokens.refresh ? await refreshGrant(tokens.refresh) : null;
+  // The API and the workers are separate processes. If two of them used the same refresh token, the second would look like ended access.
+  const now = new Date();
+  const mine = await GithubAccount.updateOne({ _id: id, secrets: account.secrets, $or: [{ refreshingUntil: null }, { refreshingUntil: { $lt: now } }] }, { $set: { refreshingUntil: new Date(now.getTime() + REFRESH_MS) } });
+  if (!mine.modifiedCount) {
+    await new Promise((r) => setTimeout(r, 200));
+    return refresh(id);
+  }
+  let grant: Grant | null;
+  try {
+    grant = tokens.refresh ? await refreshGrant(tokens.refresh) : null;
+  } catch (err) { // GitHub did not answer: the next one may try at once
+    await GithubAccount.updateOne({ _id: id, secrets: account.secrets }, { $set: { refreshingUntil: null } });
+    throw err;
+  }
   if (!grant) {
-    // Another server may have used the refresh token first. Then its result is already stored.
     if ((await revoke(id, account.secrets)).modifiedCount) throw denied(ENDED);
     return refresh(id);
   }
@@ -226,7 +243,7 @@ async function authorize(repo: RepoDoc): Promise<{ account?: AccountDoc; organiz
   if (repo.githubUser) {
     const [account, member] = await Promise.all([
       GithubAccount.findOne({ workspace: repo.workspace, user: repo.githubUser, githubId: repo.githubAccountId!, status: 'active' }).lean(),
-      Membership.findOne({ workspace: repo.workspace, user: repo.githubUser, role: { $ne: 'Viewer' } }).lean(),
+      Membership.findOne({ workspace: repo.workspace, user: repo.githubUser, role: { $ne: 'Viewer' }, ...isActive }).lean(),
     ]);
     if (!account || !member) throw denied(`The personal GitHub account that gave access to ${repo.owner}/${repo.name} is no longer connected. Its owner has to connect it again.`);
     return { account };
@@ -328,6 +345,7 @@ export async function addRepository(m: Member, source: string, name: string, sha
     // What another member keeps to themselves stays theirs.
     const updated = await Repository.findOneAndUpdate({ ...where, $or: [{ shared: { $ne: false } }, { githubUser: m.user }] }, { $set: values }, { returnDocument: 'after' });
     if (updated) return { repository: updated.toObject(), created: false };
+    await requireRepositoryRoom(await organizationOf(m.workspace), organization || shared ? undefined : m.user);
     try {
       return { repository: (await Repository.create({ ...values, workspace: m.workspace, shared: organization ? true : shared })).toObject(), created: true };
     } catch (err) { if (isDuplicate(err)) throw taken(); throw err; }

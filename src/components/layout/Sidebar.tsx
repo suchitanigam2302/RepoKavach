@@ -1,22 +1,19 @@
 import { Logo } from '@/components/common/Logo';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, Gauge, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useAccount } from '@/context/AuthContext';
 import { initialsOf } from '@/lib/format';
 import { motion } from 'framer-motion';
-import { adminItems, inAdminPanel, navItems } from './nav';
-
-const adminLink = { to: '/admin', label: 'Admin Panel', icon: Gauge };
-const backLink = { to: '/', label: 'Back to app', icon: ArrowLeft };
+import { isCurrent, itemsFor, panelAt } from './nav';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMobile: () => void }) {
   const { sidebarCollapsed, toggleSidebar } = useApp();
   const user = useAccount();
   const location = useLocation();
-  const isAdmin = user.role === 'Admin';
-  const adminPanel = isAdmin && inAdminPanel(location.pathname);
-  const items = adminPanel ? [backLink, ...adminItems] : isAdmin ? [...navItems, adminLink] : navItems;
+  const panel = panelAt(location.pathname);
+  const items = itemsFor(panel, user);
 
   return (
     <>
@@ -33,14 +30,16 @@ export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; on
           {!sidebarCollapsed && (
             <div className="min-w-0">
               <p className="text-sm font-bold text-white tracking-wide">RepoKavach</p>
-              <p className="text-[10px] text-slate-500 leading-tight">{adminPanel ? 'Admin Panel' : 'Security Platform'}</p>
+              <p className={`text-[10px] leading-tight ${panel.accent}`}>{panel.name}</p>
             </div>
           )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-0.5">
+        {panel.workspace && <WorkspaceSwitcher collapsed={sidebarCollapsed} onNavigate={onCloseMobile} />}
+
+        <nav aria-label={panel.name} className="flex-1 overflow-y-auto py-4 px-2.5 space-y-0.5">
           {items.map((item) => {
-            const active = location.pathname === item.to;
+            const active = isCurrent(panel, item, location.pathname);
             const Icon = item.icon;
             return (
               <Link
@@ -73,7 +72,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; on
             {!sidebarCollapsed && (
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-white truncate">{user.name}</p>
-                <p className="text-[10px] text-slate-500">{user.title || user.role}</p>
+                <p className="text-[10px] text-slate-500">{panel.id === 'platform' ? 'Platform admin' : user.title || (panel.id === 'organization' ? user.organization.role : user.role)}</p>
               </div>
             )}
             <button

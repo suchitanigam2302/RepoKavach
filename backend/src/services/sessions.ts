@@ -2,9 +2,11 @@ import type { CookieOptions, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { Types } from 'mongoose';
 import { env } from '../config/env.js';
-import { Session } from '../models/index.js';
+import { Membership, Session } from '../models/index.js';
+import { isActive } from '../models/shared.js';
+import { acrossOrganizations } from '../models/tenant.js';
 import { hashToken, randomToken } from '../utils/crypto.js';
-import { unauthorized } from '../utils/errors.js';
+import { notFound, unauthorized } from '../utils/errors.js';
 import { logSecurity } from './activity.js';
 
 const COOKIE = 'osec_refresh';
@@ -39,6 +41,14 @@ export async function startSession(req: Request, res: Response, user: Types.Obje
   });
   res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS });
   return signAccess(user, session._id);
+}
+
+/** Moves this sign-in to another workspace of the same person. */
+export async function openWorkspace(session: Types.ObjectId, user: Types.ObjectId, workspace: string) {
+  const membership = await acrossOrganizations(() => Membership.findOneAndUpdate({ user, workspace, ...isActive }, { lastActiveAt: new Date() }).lean()); // the next sign-in opens it too
+  if (!membership) throw notFound('Workspace');
+  await Session.updateOne({ _id: session, user }, { workspace: membership.workspace });
+  return membership.workspace;
 }
 
 /** Swaps the refresh token for a new one. Replaying an old token ends the session. */

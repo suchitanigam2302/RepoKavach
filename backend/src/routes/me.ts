@@ -1,16 +1,21 @@
 import { Router, type Request } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import { limitByUser, requireAuth } from '../middleware/auth.js';
 import { Session, User } from '../models/index.js';
 import { describeAccount, isDuplicate } from '../services/accounts.js';
 import { logSecurity, type SecurityEvent } from '../services/activity.js';
+import { checkPassword } from '../services/confirm.js';
+import { accountDeletion, deleteAccount } from '../services/deletion.js';
+import { openWorkspace } from '../services/sessions.js';
 import { consumeTwoFactorCode, newRecoveryCodes } from '../services/twoFactor.js';
+import { pendingEmail, sendVerification } from '../services/verification.js';
 import { decrypt, encrypt, hashToken } from '../utils/crypto.js';
 import { badRequest, conflict } from '../utils/errors.js';
-import { hashPassword, newPassword, verifyPassword } from '../utils/password.js';
+import { hashPassword, newPassword } from '../utils/password.js';
+import { objectId, parse } from '../utils/validate.js';
 import { matchTotp, newTotpSecret } from '../utils/totp.js';
-import { parse } from '../utils/validate.js';
 
 export const me = Router();
 me.use(requireAuth);
@@ -23,16 +28,15 @@ const code = z.string().trim().min(1).max(32);
 const record = (req: Request, event: SecurityEvent, outcome: 'success' | 'failure', action: string, target: string) =>
   logSecurity(req, req.auth!.user, event, outcome, action, target, req.auth!.workspace);
 
-/** `event` and `what` describe the change that is refused if the password is wrong. */
-async function checkPassword(req: Request, password: string, event: SecurityEvent, what: string) {
-  const user = await User.findById(req.auth!.user).select('+passwordHash');
-  if (await verifyPassword(password, user?.passwordHash)) return;
-  await record(req, event, 'failure', `failed to ${what}:`, 'wrong current password');
-  throw badRequest('Your current password is not correct.');
-}
-
 me.get('/', async (req, res) => {
   res.json(await describeAccount(req.auth!.user, req.auth!.workspace));
+});
+
+/** Continues in another workspace, which may belong to another organization. */
+me.put('/workspace', async (req, res) => {
+  const { workspace } = parse(z.object({ workspace: objectId }), req.body);
+  const { user, session } = req.auth!;
+  res.json(await describeAccount(user, await openWorkspace(session, user, workspace)));
 });
 
 me.patch('/', sensitive, async (req, res) => {
@@ -50,14 +54,48 @@ me.patch('/', sensitive, async (req, res) => {
     if (!password) throw badRequest('Enter your current password to change your email.');
     await checkPassword(req, password, 'email-change', 'change their email address');
   }
+  // The new address counts once the link in it was opened. Until then the old one stays, so a typo locks nobody out.
+  const later = movesEmail && env.VERIFY_EMAIL ? changes.email! : null;
+  if (later) {
+    if (await User.exists({ email: later })) throw conflict('That email is already in use.');
+    delete changes.email;
+    await sendVerification(req.auth!.user, later);
+  }
   try {
     await User.updateOne({ _id: req.auth!.user }, { $set: changes });
   } catch (err) {
     if (isDuplicate(err)) throw conflict('That email is already in use.');
     throw err;
   }
-  if (movesEmail) await record(req, 'email-change', 'success', 'changed their email address to', changes.email!);
+  if (movesEmail) await record(req, 'email-change', 'success', later ? 'asked to change their email address to' : 'changed their email address to', later ?? changes.email!);
   res.json(await describeAccount(req.auth!.user, req.auth!.workspace));
+});
+
+/** Sends the link again. */
+me.post('/verification', sensitive, async (req, res) => {
+  const user = await User.findById(req.auth!.user).lean();
+  const address = (await pendingEmail(req.auth!.user)) ?? (user!.emailVerified === false ? user!.email : null);
+  if (!address) throw conflict('Your email address is already confirmed.');
+  if (!(await sendVerification(req.auth!.user, address))) throw badRequest('The email could not be sent. Please try again later.');
+  res.status(204).end();
+});
+
+/** What stands in the way of deleting the account, and which organizations would go with it. */
+me.get('/deletion', async (req, res) => {
+  const { problems, alone } = await accountDeletion(req.auth!.user);
+  res.json({ problems, organizations: alone.map((o) => o.name) });
+});
+
+me.delete('/', sensitive, async (req, res) => {
+  const body = parse(z.object({ currentPassword, code: code.optional() }), req.body);
+  await checkPassword(req, body.currentPassword, 'account-delete', 'delete their account');
+  const user = await User.findById(req.auth!.user).lean();
+  if (user!.twoFactor?.enabled && !(body.code && (await consumeTwoFactorCode(user!._id, body.code)))) {
+    await record(req, 'account-delete', 'failure', 'failed to delete their account:', 'wrong two-factor code');
+    throw badRequest('That code is not valid or was already used.');
+  }
+  await deleteAccount(user!._id);
+  res.status(204).end();
 });
 
 me.patch('/preferences', async (req, res) => {

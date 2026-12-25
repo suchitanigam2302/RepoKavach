@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { findImage } from './docker.js';
 import { fromBandit, fromGitleaks, fromSemgrep, fromTrivy, fromTrivyImage, type RawFinding } from './normalize.js';
+import { TemporaryError } from '../utils/errors.js';
 import { run, type RunOptions } from './run.js';
 
 export interface Workspace { image?: string; toolDir: string; root: string; repo: string; temp: string; signal: AbortSignal;
@@ -141,6 +142,9 @@ export async function trivyImage(ws: Workspace, name: string, commit: string): P
 }
 
 /** Downloads one commit: the given one, or the newest of the branch. No hooks, submodules, symlinks or stored credentials. */
+/** What git and curl say when the connection failed, as opposed to a missing branch or refused access. */
+const networkProblem = /could not resolve host|timed out|failed to connect|couldn't connect|connection (was )?(reset|refused|closed)|recv failure|rpc failed|early eof|unexpected disconnect|requested url returned error: (429|5\d\d)/i;
+
 export async function cloneRepo(ws: Workspace, owner: string, name: string, branch: string, commit?: string | null) {
   const slot = ws.image ? 1 : 0; // the container uses the first setting itself, see containerArgs
   const header = ws.token && `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${ws.token}`).toString('base64')}`;
@@ -165,7 +169,7 @@ export async function cloneRepo(ws: Workspace, owner: string, name: string, bran
     : [[['clone', '--quiet', '--depth', '1', '--single-branch', '--no-tags', '--no-recurse-submodules', '--template=', ...safe, `--branch=${branch}`, '--', url, ws.repo], 5]];
   for (const [args, minutes] of steps) {
     const { code, log } = await git(args, minutes);
-    if (code !== 0) throw new Error(`The repository could not be downloaded. ${log.trim().slice(-300)}`);
+    if (code !== 0) throw new (networkProblem.test(log) ? TemporaryError : Error)(`The repository could not be downloaded. ${log.trim().slice(-300)}`);
   }
   const head = (await git(['-C', ws.repo, 'rev-parse', 'HEAD'], 1)).log.trim();
   if (commit && head !== commit) throw new Error('GitHub returned a different commit than the one to scan.');

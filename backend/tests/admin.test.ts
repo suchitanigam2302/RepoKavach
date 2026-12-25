@@ -6,8 +6,9 @@ import { Types } from 'mongoose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { env } from '../src/config/env.js';
-import { startWorker, workerStatus } from '../src/jobs/worker.js';
-import { AgentAction, Finding, Integration, Membership, Pipeline, Repository, Scan, User } from '../src/models/index.js';
+import { startWorker } from '../src/jobs/worker.js';
+import { workerStatus } from '../src/jobs/workerState.js';
+import { AgentAction, Finding, Integration, Membership, Pipeline, Repository, Scan, User, WorkerState } from '../src/models/index.js';
 import { checkTools } from '../src/scanners/tools.js';
 import { forgetHealth } from '../src/services/admin.js';
 import * as mailer from '../src/services/mailer.js';
@@ -38,6 +39,7 @@ async function setup() {
   const admin = body.accessToken as string;
   const user = new Types.ObjectId(body.user.id as string);
   const { workspace } = (await Membership.findOne({ user }).lean())!;
+  await User.updateOne({ _id: user }, { platformAdmin: true }); // for the health checks
   const join = async (name: string, role: string) => {
     const email = `adm${++n}@example.com`;
     await request(app).post(url('/team/invites')).set({ Authorization: `Bearer ${admin}` }).send({ name, email, role }).expect(201);
@@ -61,7 +63,7 @@ describe('admin panel', () => {
   it('is only for admins, and a role change applies at once', async () => {
     const { admin, user, join } = await setup();
     const others = [await join('Dev', 'Developer'), await join('Vic', 'Viewer')];
-    for (const p of ['/admin/overview', '/admin/health']) {
+    for (const p of ['/admin/overview']) {
       await request(app).get(url(p)).expect(401);
       for (const token of others) await get(token, p).expect(403);
       await get(admin, p).expect(200);
@@ -129,20 +131,20 @@ describe('admin panel', () => {
     expect(body.pipelines).toEqual({ open: 2, scanning: 0, blocked: 1, approval: 1, production: 0, released: 1 });
     expect(body.approvals).toEqual({ pending: { fixes: 2, pipelines: 1 }, overdue: { fixes: 1, pipelines: 1 }, escalated: { fixes: 1, pipelines: 0 } });
     expect(body.agent).toEqual({ total: 3, done: 2, failed: 1, declined: 0 });
-    expect(body.automation).toEqual({ repositories: 1, integrations: 1 });
+    expect(body.automation).toEqual({ repositories: 1, integrations: 1, apiKeys: 0 });
     expect(body.records).toMatchObject({ repositories: 1, scans: 7, findings: 2, pipelines: 4, reports: 0 });
     expect(JSON.stringify(body)).not.toContain('@');
-    expect((await get(mine.admin, '/admin/health').expect(200)).body.queue).toMatchObject({ queued: 1, running: 0, oldestAt: new Date(noon).toISOString() });
+    expect((await get(mine.admin, '/platform/health').expect(200)).body.queue).toMatchObject({ queued: 1, running: 0, oldestAt: new Date(noon).toISOString() });
 
     const theirs = await get(other.admin, '/admin/overview?days=7').expect(200);
     expect(theirs.body.records).toMatchObject({ repositories: 0, scans: 0, findings: 0, pipelines: 0 });
     expect(theirs.body.scans.total + theirs.body.pipelines.open + theirs.body.agent.total + theirs.body.approvals.pending.fixes).toBe(0);
-    expect((await get(other.admin, '/admin/health').expect(200)).body.queue).toEqual({ queued: 0, running: 0, oldestAt: null });
+    expect((await get(other.admin, '/platform/health').expect(200)).body.queue).toMatchObject({ queued: 1, running: 0 }); // one figure for the whole server
   });
 
   const health = async (token: string) => {
     forgetHealth();
-    const { body, text } = await get(token, '/admin/health').expect(200);
+    const { body, text } = await get(token, '/platform/health').expect(200);
     return { status: body.status, text, of: (key: string) => body.checks.find((c: { key: string }) => c.key === key) };
   };
 
@@ -150,7 +152,7 @@ describe('admin panel', () => {
     const { admin } = await setup();
     let h = await health(admin);
     expect(h.status).toBe('down'); // the worker is not started in tests
-    expect(['database', 'worker', 'scanners', 'email', 'github', 'gemini'].map((k) => h.of(k).status)).toEqual(['ok', 'down', 'off', 'off', 'ok', 'off']);
+    expect(['database', 'queue', 'worker', 'scanners', 'email', 'github', 'gemini'].map((k) => h.of(k).status)).toEqual(['ok', 'down', 'down', 'down', 'off', 'ok', 'off']);
     expect(h.of('github').detail).toBe('58 of 60 requests left until 12:30 UTC.');
 
     github = () => limit(2);
@@ -161,18 +163,20 @@ describe('admin panel', () => {
 
     github = () => { throw new Error('offline'); };
     gemini = () => new Response('{"error":{"message":"secret-key is wrong"}}', { status: 403 });
-    env.SCANNER_DIR = path.join(os.tmpdir(), 'nothing-here');
+    await WorkerState.create({ _id: 'secret-host:1', seenAt: new Date(), scansReady: true, busy: 1, scanners: { status: 'down', detail: 'Docker is not running, so scans cannot start.' } });
     vi.mocked(mailer.checkMail).mockResolvedValue(false);
     h = await health(admin);
     expect([h.of('github').status, h.of('gemini').status, h.of('scanners').status, h.of('email').status]).toEqual(['down', 'warning', 'down', 'down']);
     expect(h.text).not.toContain('secret-key');
-    expect(h.text).not.toContain('nothing-here');
+    expect(h.of('worker')).toMatchObject({ status: 'ok', detail: 'At work. 1 process, 1 job running.' });
+    expect(h.text).not.toContain('secret-host');
+    await WorkerState.deleteMany({});
   });
 
   it('checks other services once for requests that come together', async () => {
     const { admin } = await setup();
-    await Promise.all([1, 2, 3].map(() => get(admin, '/admin/health').expect(200)));
-    await get(admin, '/admin/health').expect(200);
+    await Promise.all([1, 2, 3].map(() => get(admin, '/platform/health').expect(200)));
+    await get(admin, '/platform/health').expect(200);
     expect(calls).toHaveLength(1);
   });
 
@@ -187,14 +191,13 @@ describe('admin panel', () => {
   });
 
   it('knows whether the worker runs', async () => {
-    expect(workerStatus()).toBe('stopped');
+    expect((await workerStatus()).status).toBe('stopped');
     env.SCANNER_DIR = os.tmpdir();
     await Scan.updateMany({}, { status: 'cancelled' });
-    const stop = startWorker();
-    await vi.waitFor(() => expect(workerStatus()).toBe('idle'));
-    expect(workerStatus(Date.now() + 61_000)).toBe('stopped');
-    stop();
-    expect(workerStatus()).toBe('stopped');
-    await new Promise((r) => setTimeout(r, 1700)); // let the loop end before the database closes
+    const stop = await startWorker();
+    await vi.waitFor(async () => expect(await workerStatus()).toMatchObject({ status: 'idle', workers: 1, scanners: { status: 'down' } }), { timeout: 5000 });
+    expect((await workerStatus(Date.now() + 61_000)).status).toBe('stopped'); // it crashed
+    await stop();
+    expect((await workerStatus()).status).toBe('stopped');
   });
 });

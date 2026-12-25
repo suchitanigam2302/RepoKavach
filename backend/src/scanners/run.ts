@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { TemporaryError } from '../utils/errors.js';
 
 export interface RunOptions { cwd: string; timeoutMs: number; signal: AbortSignal; toolDir: string; tempDir: string; env?: Record<string, string>;
   /** Like env, but kept out of the command line, which other programs can read. */
@@ -102,6 +103,6 @@ export function run(tool: string, toolArgs: string[], options: RunOptions): Prom
     options.signal.addEventListener('abort', onAbort, { once: true });
     const finish = () => { clearTimeout(timer); options.signal.removeEventListener('abort', onAbort); };
     child.once('error', (err) => { finish(); reject(err); });
-    child.once('close', (code) => { finish(); if (stopped) reject(stopped); else if (container && code === 125) reject(new Error(`Docker could not start the scanner. Check that Docker Desktop is running. ${log.trim().slice(-300)}`)); else resolve({ code: code ?? -1, log }); });
+    child.once('close', (code) => { finish(); if (stopped) reject(stopped); else if (container && code === 125) reject(new (/no such image/i.test(log) ? Error : TemporaryError)(`Docker could not start the scanner. Check that Docker is running and the scanner image is installed. ${log.trim().slice(-300)}`)); else resolve({ code: code ?? -1, log }); });
   });
 }

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { limitByUser, requireAuth, requireRole } from '../middleware/auth.js';
+import { requireRepositoryRoom } from '../services/plans.js';
 import { Finding, GithubAccount, GithubOrganization, Pipeline, Repository } from '../models/index.js';
 import { logActivity } from '../services/activity.js';
 import { addRepository, availableOrganizations, currentOrganizations, disconnectAccount, finishConnection, linkOrganization, listRepositories, startConnection } from '../services/githubAccess.js';
@@ -117,6 +118,7 @@ github.put('/repositories/:id/sharing', async (req, res) => {
     if (await Finding.exists({ repository: repo._id, 'remediation.status': 'pending-approval' })) throw conflict('Closure evidence of this repository is waiting for approval. Finish the review first.');
   }
   // Without a pipeline nobody else needs, automatic ones end with sharing. Tasks of others end too: they could not open them.
+  await requireRepositoryRoom(req.auth!.organization, shared ? undefined : user);
   await Repository.updateOne({ _id: repo._id }, { $set: { shared }, ...(!shared && { $unset: { webhook: 1 } }) });
   if (!shared) await Finding.updateMany({ repository: repo._id, 'remediation.task.assignee': { $ne: user } }, { $set: { 'remediation.task': null } });
   await logActivity(workspace, user, { type: 'repository', action: shared ? 'shared a personal repository with the workspace:' : 'stopped sharing', target: logName({ ...repo, shared }) });

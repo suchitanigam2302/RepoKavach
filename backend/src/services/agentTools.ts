@@ -18,13 +18,14 @@ export type Role = (typeof roles)[number];
 /**
  * Calls RepoKavach's own API as the signed-in user. Roles, validation, workspace separation and
  * workflow rules are therefore the same as in the app, and the agent has no other way to change anything.
+ * If the user switches to another workspace meanwhile, the API refuses the call instead of acting there.
  */
-export const apiAs = (base: string, authorization: string): Call => async (method, path, body) => {
+export const apiAs = (base: string, authorization: string, workspace: string): Call => async (method, path, body) => {
   let res: Response;
   try {
     res = await fetch(`${base}/api/v1${path}`, {
       method, redirect: 'error', signal: AbortSignal.timeout(60_000),
-      headers: { Authorization: authorization, 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }),
+      headers: { Authorization: authorization, 'X-Workspace': workspace, 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }),
     });
   } catch { throw new ToolError('The RepoKavach API did not answer in time. Check whether the action took effect before trying again.'); }
   const data: Json = res.status === 204 ? null : await res.json().catch(() => null);
@@ -183,7 +184,7 @@ export const agentTools: Record<string, Tool> = {
   }),
   list_reports: tool({
     label: 'List reports', role: 'Viewer', input: none, description: 'Reports created so far, newest first.',
-    run: async (_a, call) => ({ result: ((await call('GET', '/reports')) as Json[]).slice(0, 30).map((r) => ({ id: r.id, name: r.name, format: r.format, createdAt: r.createdAt, score: r.score, criticalFindings: r.critical })), link: '/reports' }),
+    run: async (_a, call) => ({ result: ((await call('GET', '/reports')) as Json[]).slice(0, 30).map((r) => ({ id: r.id, name: r.name, format: r.format, createdAt: r.createdAt, status: r.status, ...(r.status === 'ready' && { score: r.score, criticalFindings: r.critical }) })), link: '/reports' }),
   }),
   start_scan: tool({
     label: 'Start a security scan', role: 'Developer',
@@ -201,11 +202,11 @@ export const agentTools: Record<string, Tool> = {
   generate_report: tool({
     label: 'Generate a report', role: 'Developer',
     input: z.object({ format: z.enum(['PDF', 'CSV']).default('PDF'), repository: id('Repository').optional().describe('Leave out for all repositories'), days: z.number().int().min(1).max(365).default(90).describe('Period in days') }),
-    description: 'Creates a security report file that the user can download on the Reports page. PDF is a summary, CSV lists every finding.',
+    description: 'Creates a security report file in the background, which the user can download on the Reports page. PDF is a summary, CSV lists every finding.',
     run: async (a, call) => {
       const scope = await reportScope(call, a.repository);
       const { id: report } = await call('POST', '/reports', a);
-      return { result: { id: report, format: a.format, scope, days: a.days, note: 'Ready to download on the Reports page.' }, link: '/reports' };
+      return { result: { id: report, format: a.format, scope, days: a.days, note: 'It is being made and can be downloaded on the Reports page in a moment.' }, link: '/reports' };
     },
   }),
   cancel_scan: tool({

@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Bug, MapPin, Wrench, FileCode, CheckCircle2, EyeOff } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Bug, MapPin, Wrench, FileCode, CheckCircle2, EyeOff, Flame } from 'lucide-react';
 import { PageHeader, EmptyState, Tabs, StatusBadge } from '@/components/common/ui';
 import { ClosurePanel } from '@/components/common/ClosurePanel';
+import { ThreatBadge, ThreatNote } from '@/components/common/Threat';
 import { TaskPanel } from '@/components/common/TaskPanel';
 import { SearchInput, Select, Toggle } from '@/components/common/controls';
 import { Loadable, Pager } from '@/components/common/data';
@@ -27,7 +29,9 @@ export default function Vulnerabilities() {
   const [repoFilter, setRepoFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('all');
   const [selected, setSelected] = useState<Finding | null>(null);
-  const [onlyOpen, setOnlyOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const attacked = params.get('attacked') === '1'; // in the address, because notifications link to it
+  const [onlyOpen, setOnlyOpen] = useState(attacked);
 
   const [page, setPage] = useState(1);
   const [reason, setReason] = useState<string | null>(null); // null = the ignore form is closed
@@ -35,7 +39,7 @@ export default function Vulnerabilities() {
   const canEdit = useCanEdit();
   const { busy, act } = useAction();
   const state = useApi<FindingPage>(`/findings${toQuery({
-    q: useDebounced(query), severity: activeTab, repository: repoFilter, status: onlyOpen ? 'open' : undefined, page, limit: LIMIT,
+    q: useDebounced(query), severity: activeTab, repository: repoFilter, status: onlyOpen ? 'open' : undefined, attacked: attacked ? '1' : undefined, page, limit: LIMIT,
   })}`);
   const bySeverity = state.data?.severityCounts;
   const counts = { critical: 0, high: 0, medium: 0, low: 0, ...bySeverity };
@@ -58,6 +62,16 @@ export default function Vulnerabilities() {
         title="Vulnerabilities"
         subtitle="Confirmed findings across all repositories, with remediation guidance."
       />
+
+      {(attacked || Boolean(state.data?.attackedCount)) && (
+        <div className="mb-6 flex flex-wrap items-center gap-3 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30">
+          <Flame className="w-5 h-5 text-red-400 shrink-0" />
+          <p className="text-sm text-slate-300 flex-1 min-w-[220px]">
+            <b className="text-white">{state.data?.attackedCount ?? 0} open {state.data?.attackedCount === 1 ? 'vulnerability is' : 'vulnerabilities are'} known to be exploited.</b> Attackers already use {state.data?.attackedCount === 1 ? 'it' : 'them'}, so fix {state.data?.attackedCount === 1 ? 'it' : 'them'} first, whatever the severity.
+          </p>
+          <button className="btn-secondary !py-2 text-xs" onClick={() => { setParams(attacked ? {} : { attacked: '1' }, { replace: true }); setOnlyOpen(!attacked); setActiveTab('all'); setPage(1); }}>{attacked ? 'Show all' : 'Show only these'}</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         {severities.map((sev) => {
@@ -146,6 +160,7 @@ export default function Vulnerabilities() {
                       </td>
                       <td className="table-cell max-w-[260px]">
                         <span className="font-medium text-white block truncate">{v.title}</span>
+                        <ThreatBadge threat={v.threat} />
                       </td>
                       <td className="table-cell">
                         <span className="font-mono text-xs text-slate-300 block">{v.cve ?? '—'}</span>
@@ -204,6 +219,8 @@ export default function Vulnerabilities() {
                 <Detail label="Found by" value={`${selected.scanner} on ${selected.branch}`} />
                 <Detail label="Current status" value={statusOf(selected).label} />
               </div>
+
+              <ThreatNote finding={selected} />
 
               <section>
                 <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Description</h4>

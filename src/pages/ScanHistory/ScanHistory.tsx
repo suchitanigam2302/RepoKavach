@@ -5,7 +5,7 @@ import { Loadable, Pager } from '@/components/common/data';
 import { PageHeader, StatusBadge, EmptyState, Modal, StatusBadge as SB } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
 import { useAccount } from '@/context/AuthContext';
-import { statusMeta } from '@/data/status';
+import { statusMeta, triggerText } from '@/data/status';
 import type { Page, Scan } from '@/data/types';
 import { download } from '@/lib/api';
 import { duration, formatDate, scoreColor } from '@/lib/format';
@@ -158,7 +158,7 @@ export default function ScanHistory() {
                 ['Repository', detail.repo],
                 ['Branch', detail.branch],
                 ['Duration', duration(detail.startedAt, detail.finishedAt)],
-                ['Trigger', detail.trigger.replace('_', ' ')],
+                ['Trigger', triggerText[detail.trigger]],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-lg bg-white/[0.03] border border-white/[0.05] px-3 py-2.5">
                   <p className="text-[10px] uppercase tracking-wider text-slate-500">{k}</p>

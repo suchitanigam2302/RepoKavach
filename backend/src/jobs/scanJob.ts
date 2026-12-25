@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Types } from 'mongoose';
 import { databaseGone } from '../config/db.js';
@@ -18,20 +18,47 @@ import { announceScan } from '../services/notify.js';
 import { ensureDefaultPolicies, evaluatePolicy } from '../services/policies.js';
 import type { stageKeys } from '../services/scans.js';
 import { countSeverities, scoreOf } from '../services/scoring.js';
+import { lookupThreats } from '../services/threats.js';
+import { isTemporary } from '../utils/errors.js';
 
 type StageKey = (typeof stageKeys)[number];
 const MAX_REPO_KB = 500 * 1024;
 const MAX_FINDINGS = 5000;
 
-/** Runs one scan from start to finish. A scan gets a verdict only if every chosen scanner finished. */
-export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: AbortSignal) {
+const LEFTOVER_MS = 6 * 60 * 60_000; // no scan takes this long
+/** Deletes downloaded code that a crashed worker left behind. */
+export async function removeLeftovers(toolDir: string, now = Date.now()) {
+  const work = path.join(toolDir, 'work');
+  for (const name of await readdir(work).catch(() => [] as string[])) {
+    const folder = path.join(work, name);
+    if (name.startsWith('scan-') && ((await stat(folder).catch(() => null))?.mtimeMs ?? now) < now - LEFTOVER_MS) await rm(folder, { recursive: true, force: true }).catch((err) => logger.warn({ err }, 'Could not delete old downloaded code'));
+  }
+}
+
+/** Why a run stops although nobody cancelled the scan. It gives no result, and another run does the work again. */
+export class Interrupted extends Error {}
+
+/** Ends a scan without a verdict. False: it had already ended. */
+export async function failScan(scanId: Types.ObjectId, error: string) {
+  const { modifiedCount } = await Scan.updateOne({ _id: scanId, status: { $in: ['queued', 'running'] } }, { $set: { status: 'error', error, finishedAt: new Date() } });
+  await Scan.updateOne({ _id: scanId }, { $set: { 'stages.$[stopped].status': 'failed', 'stages.$[stopped].finishedAt': new Date(), 'stages.$[stopped].detail': error } }, { arrayFilters: [{ 'stopped.status': 'running' }] });
+  await Scan.updateOne({ _id: scanId, 'stages.key': 'result' }, { $set: { 'stages.$.status': 'failed', 'stages.$.detail': 'No verdict: the scan did not finish.' } });
+  return modifiedCount > 0;
+}
+
+/**
+ * Runs one scan from start to finish. A scan gets a verdict only if every chosen scanner finished.
+ * It throws, and leaves the scan running, only if it should run again. `last`: there is no other attempt, so a temporary problem is the result.
+ */
+export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: AbortSignal, last = true) {
+  const again = (err: unknown) => databaseGone(err) || signal.reason instanceof Interrupted || (!last && isTemporary(err));
   const scan = await Scan.findOneAndUpdate(
     { _id: scanId, status: { $in: ['queued', 'running'] } },
     { $set: { status: 'running', startedAt: new Date(), 'stages.$[].status': 'pending', 'stages.$[].detail': '', 'stages.$[].log': '' } },
     { returnDocument: 'after' },
   ).lean();
   if (!scan) return;
-  const repository = await Repository.findById(scan.repository).lean();
+  const repository = await Repository.findOne({ _id: scan.repository, workspace: scan.workspace }).lean();
   if (!repository) return;
 
   await mkdir(path.join(toolDir, 'work'), { recursive: true });
@@ -46,13 +73,14 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
     await setStage(key, { status: 'running', startedAt: new Date() });
     try {
       const { detail, log = '', value } = await work();
+      signal.throwIfAborted(); // it may have lost the scan meanwhile
       await setStage(key, { status: 'success', finishedAt: new Date(), detail, log: log.replaceAll(root, '').slice(-50_000) });
       return value;
     } catch (err) {
-      if (databaseGone(err)) throw err;
+      if (databaseGone(err) || signal.reason instanceof Interrupted) throw err;
       const message = (err as Error).message.replaceAll(root, '').slice(0, 1000);
       await setStage(key, { status: 'failed', finishedAt: new Date(), detail: message });
-      throw new Error(message);
+      throw new Error(message, { cause: err });
     }
   };
   const scanners = (key: StageKey, enabled: boolean, tools: [string, (w: Workspace) => Promise<ToolResult>][]) =>
@@ -126,10 +154,9 @@ export async function runScan(scanId: Types.ObjectId, toolDir: string, signal: A
     const isMainScore = scan.trigger === 'manual' || scan.branch === repository.defaultBranch;
     await Repository.updateOne({ _id: repository._id }, { lastScanAt: now, ...(isMainScore && { score }) });
   } catch (err) {
-    if (databaseGone(err)) throw err; // not a result: the job's lock expires and the worker starts the scan again
+    if (again(err)) throw err; // not a result: see runJob.ts
     logger.warn({ err, scan: String(scanId) }, 'Scan did not finish');
-    await Scan.updateOne({ _id: scanId, status: 'running' }, { $set: { status: 'error', error: (err as Error).message, finishedAt: new Date() } });
-    await setStage('result', { status: 'failed', detail: 'No verdict: the scan did not finish.' });
+    await failScan(scanId, (err as Error).message);
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch((err) => logger.error({ err }, 'Could not delete the downloaded code'));
   }
@@ -150,7 +177,7 @@ function lineReader(repo: string) {
   };
 }
 
-async function saveFindings(scan: { _id: Types.ObjectId; workspace: Types.ObjectId; repository: Types.ObjectId; branch: string; modules: string[] }, found: ReturnType<typeof finalize>, defaultBranch: string) {
+async function saveFindings(scan: { _id: Types.ObjectId; organization: Types.ObjectId; workspace: Types.ObjectId; repository: Types.ObjectId; branch: string; modules: string[] }, found: ReturnType<typeof finalize>, defaultBranch: string) {
   const { repository, workspace, branch } = scan;
   const now = new Date();
   const before = new Map((await Finding.find({ repository }).select('fingerprint branch status').lean()).map((f) => [f.fingerprint, f]));
@@ -159,13 +186,14 @@ async function saveFindings(scan: { _id: Types.ObjectId; workspace: Types.Object
     const known = before.get(fingerprint);
     return known?.branch === defaultBranch && known.status !== 'resolved' ? defaultBranch : branch;
   };
+  const threats = await lookupThreats(found.flatMap((f) => f.cve ?? []));
   if (found.length) {
     await Finding.bulkWrite(found.map(({ identity: _identity, effort, suggestedFix, steps, ...f }) => ({
       updateOne: {
         filter: { repository, fingerprint: f.fingerprint },
         update: {
-          $set: { ...f, title: f.title.slice(0, 500), workspace, branch: branchOf(f.fingerprint), lastScan: scan._id, 'remediation.effort': effort, 'remediation.suggestedFix': suggestedFix, 'remediation.steps': steps },
-          $setOnInsert: { firstScan: scan._id, status: 'open' as const, 'remediation.status': 'unresolved' as const },
+          $set: { ...f, title: f.title.slice(0, 500), ...(f.cve && threats && { threat: threats.get(f.cve) }), workspace, branch: branchOf(f.fingerprint), lastScan: scan._id, 'remediation.effort': effort, 'remediation.suggestedFix': suggestedFix, 'remediation.steps': steps },
+          $setOnInsert: { organization: scan.organization, firstScan: scan._id, status: 'open' as const, 'remediation.status': 'unresolved' as const },
         },
         upsert: true,
       },
@@ -189,7 +217,7 @@ async function saveFindings(scan: { _id: Types.ObjectId; workspace: Types.Object
   // Critical and high findings are gone from the code now, but still need approved evidence.
   await Finding.updateMany({ ...gone, severity: { $nin: mandatorySeverities }, 'remediation.status': { $in: ['unresolved', 'in-progress', 'rejected'] } }, { $set: { 'remediation.status': 'resolved' } });
   const resolved = await Finding.updateMany(gone, { $set: { status: 'resolved', resolvedAt: now } });
-  const saved = await Finding.find({ repository, fingerprint: { $in: fingerprints } }).select('severity scanner publishedAt status').lean();
+  const saved = await Finding.find({ repository, fingerprint: { $in: fingerprints } }).select('severity scanner publishedAt cve threat status').lean();
   await Scan.updateOne({ _id: scan._id }, { findings: saved.map((f) => f._id) });
   return { added: fingerprints.filter((f) => !before.has(f)).length, resolved: resolved.modifiedCount, active: saved.filter((f) => f.status !== 'ignored') };
 }

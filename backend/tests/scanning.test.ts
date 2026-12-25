@@ -11,6 +11,7 @@ import type { RawFinding } from '../src/scanners/normalize.js';
 import * as tools from '../src/scanners/tools.js';
 import { testOutbox } from '../src/services/mailer.js';
 import { useTestDb } from './db.js';
+import { runJobs } from './jobs.js';
 
 vi.mock('../src/scanners/tools.js', { spy: true });
 
@@ -169,7 +170,14 @@ describe('scanning', () => {
     const user = await account();
     vi.mocked(tools.semgrep).mockImplementation(found(raw({ title: '=HYPERLINK("http://evil")' })));
     await scan(user);
-    const make = async (format: string) => user.get(`/reports/${(await user.post('/reports', { format }).expect(201)).body.id}/download`).buffer().parse((r, cb) => {
+    const create = async (format: string) => {
+      const { body } = await user.post('/reports', { format }).expect(202);
+      expect((await user.get('/reports')).body[0]).toMatchObject({ id: body.id, status: 'queued' });
+      await user.get(`/reports/${body.id}/download`).expect(409); // not made yet
+      await runJobs();
+      return body.id as string;
+    };
+    const make = async (format: string) => user.get(`/reports/${await create(format)}/download`).buffer().parse((r, cb) => {
       const c: Buffer[] = []; r.on('data', (x: Buffer) => c.push(x)); r.on('end', () => cb(null, Buffer.concat(c)));
     }).expect(200);
     expect((await make('PDF')).body.subarray(0, 5).toString()).toBe('%PDF-');
@@ -186,6 +194,8 @@ describe('scanning', () => {
     const finding = (await a.get('/findings')).body.items[0].id;
     const policy = (await a.get('/policies')).body[0].id;
     const report = (await a.post('/reports', { format: 'CSV' })).body.id;
+    await runJobs();
+    await a.get(`/reports/${report}/download`).expect(200);
     const note = (await a.get('/notifications')).body[0].id;
     await b.get(`/scans/${s.id}`).expect(404);
     await b.get(`/repositories/${repo}`).expect(404);
@@ -197,7 +207,7 @@ describe('scanning', () => {
     await b.del(`/notifications/${note}`);
     expect(await Notification.exists({ _id: note })).not.toBeNull();
     for (const p of ['/repositories', '/notifications', '/reports']) expect((await b.get(p)).body).toEqual([]);
-    for (const p of ['/scans', '/findings', '/activity?type=scan', '/activity?type=repository', `/findings?repository=${repo}`]) expect((await b.get(p)).body.total).toBe(0);
+    for (const p of ['/jobs', '/scans', '/findings', '/activity?type=scan', '/activity?type=repository', `/findings?repository=${repo}`]) expect((await b.get(p)).body.total).toBe(0);
   });
 
   it('removes a repository together with its scans and findings', async () => {

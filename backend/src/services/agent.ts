@@ -94,7 +94,7 @@ async function run(id: Types.ObjectId, runId: string, actor: Actor) {
     if (!c) throw new Stopped();
     return c;
   };
-  const api = apiAs(actor.base, actor.authorization);
+  const api = apiAs(actor.base, actor.authorization, String(actor.workspace));
   try {
     let c = await save();
     for (let round = 0; ; round++) {

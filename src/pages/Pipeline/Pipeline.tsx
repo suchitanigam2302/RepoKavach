@@ -6,9 +6,10 @@ import {
 import { PageHeader, StatusBadge, EmptyState, Tabs } from '@/components/common/ui';
 import { Select } from '@/components/common/controls';
 import { Loadable } from '@/components/common/data';
+import { JobPanel } from '@/components/common/JobPanel';
 import { useAccount } from '@/context/AuthContext';
 import { stageLabels } from '@/data/stages';
-import { statusMeta } from '@/data/status';
+import { isJobActive, statusMeta, triggerText } from '@/data/status';
 import type { Page, Scan, ScanDetail, StageKey } from '@/data/types';
 import { duration, formatDate } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
@@ -52,7 +53,7 @@ function Runs({ runs, tabs }: { runs: Scan[]; tabs: ReactNode }) {
   const [historyOpen, setHistoryOpen] = useState(true);
   const [stageKey, setStageKey] = useState<StageKey | null>(null);
   const listed = runs.find((r) => r.id === chosen) ?? runs[0];
-  const { data } = useApi<ScanDetail>(`/scans/${listed.id}`, (s) => (isActive(s) ? 2000 : null));
+  const { data } = useApi<ScanDetail>(`/scans/${listed.id}`, (s) => (isActive(s) || isJobActive(s.job) ? 2000 : null));
   const run: Scan = data?.id === listed.id ? data : listed;
   const selectedStage = run.stages.find((s) => s.key === stageKey);
   const label = (r: Scan) => `${r.id} · ${r.repo} · ${formatDate(r.createdAt, timezone)}`;
@@ -89,7 +90,7 @@ function Runs({ runs, tabs }: { runs: Scan[]; tabs: ReactNode }) {
             </div>
             <div>
               <p className="text-base font-semibold text-white">{run.repo}</p>
-              <p className="text-xs text-slate-500">{run.branch}{run.commit && ` (${run.commit})`} · {run.trigger.replace('_', ' ')} · {formatDate(run.createdAt, timezone)}</p>
+              <p className="text-xs text-slate-500">{run.branch}{run.commit && ` (${run.commit})`} · {triggerText[run.trigger]} · {formatDate(run.createdAt, timezone)}</p>
             </div>
           </div>
           <div className="lg:ml-auto flex items-center gap-4">
@@ -113,6 +114,8 @@ function Runs({ runs, tabs }: { runs: Scan[]; tabs: ReactNode }) {
           onSelect={(key) => setStageKey(key as StageKey)}
         />
       </div>
+
+      {data?.id === run.id && data.job && <div className="glass-panel p-5 mb-6"><JobPanel job={data.job} /></div>}
 
       {selectedStage && (
         <div className="glass-panel p-6 mb-6 border-blue-500/20">
@@ -171,7 +174,7 @@ function Runs({ runs, tabs }: { runs: Scan[]; tabs: ReactNode }) {
                   >
                     <td className="table-cell font-medium text-white">{r.repo}</td>
                     <td className="table-cell text-xs text-slate-400">{formatDate(r.createdAt, timezone)}</td>
-                    <td className="table-cell text-xs capitalize">{r.trigger.replace('_', ' ')}</td>
+                    <td className="table-cell text-xs">{triggerText[r.trigger]}</td>
                     <td className="table-cell">
                       <span className="text-sm font-medium text-slate-200">
                         {passed(r)}/{r.stages.length}

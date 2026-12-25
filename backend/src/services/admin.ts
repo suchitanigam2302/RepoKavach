@@ -1,16 +1,17 @@
-import path from 'node:path';
 import mongoose, { type Types } from 'mongoose';
 import { dbStatus } from '../config/db.js';
 import { env } from '../config/env.js';
-import { workerStatus, type WorkerStatus } from '../jobs/worker.js';
-import { Activity, AgentAction, Finding, Integration, Invite, Membership, Pipeline, Report, Repository, Scan } from '../models/index.js';
+import { workerStatus, type WorkerStatus } from '../jobs/workerState.js';
+import { Activity, AgentAction, ApiKey, Finding, Integration, Invite, Membership, openInvite, Pipeline, Report, Repository, Scan } from '../models/index.js';
 import { roles } from '../models/shared.js';
-import { checkTools } from '../scanners/tools.js';
+import { acrossOrganizations } from '../models/tenant.js';
 import { approvalStates, inState } from './approvals.js';
 import { checkGemini } from './gemini.js';
 import { fetchLimit } from './github.js';
 import { checkApp, isAppReady } from './githubApp.js';
+import { pingRedis } from './jobs.js';
 import { checkMail } from './mailer.js';
+import { threatStatus } from './threats.js';
 
 const DAY = 86_400_000;
 const tally = (values: string[]) => values.reduce<Record<string, number>>((n, v) => ({ ...n, [v]: (n[v] ?? 0) + 1 }), {});
@@ -21,9 +22,9 @@ export async function adminOverview(workspace: Types.ObjectId, days: number) {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const since = new Date(today - (days - 1) * DAY); // whole days in UTC, today included
   const weekAgo = new Date(now.getTime() - 7 * DAY);
-  const [memberships, invited, scans, pipelines, released, actions, waiting, automatic, integrations, repositories, allScans, findings, allPipelines, reports, activities] = await Promise.all([
+  const [memberships, invited, scans, pipelines, released, actions, waiting, automatic, integrations, repositories, allScans, findings, allPipelines, reports, activities, apiKeys] = await Promise.all([
     Membership.find({ workspace }).populate<{ user: { name: string; twoFactor?: { enabled: boolean } } | null }>('user', 'name twoFactor.enabled').lean(),
-    Invite.countDocuments({ workspace, expiresAt: { $gt: now } }),
+    Invite.countDocuments({ workspace, ...openInvite(now) }),
     Scan.find({ workspace, createdAt: { $gte: since } }).select('status createdAt startedAt finishedAt').lean(),
     Pipeline.find({ workspace, open: true }).select('status').lean(),
     Pipeline.countDocuments({ workspace, status: 'released', stages: { $elemMatch: { key: 'production', finishedAt: { $gte: since } } } }),
@@ -43,6 +44,7 @@ export async function adminOverview(workspace: Types.ObjectId, days: number) {
     Pipeline.countDocuments({ workspace }),
     Report.countDocuments({ workspace }),
     Activity.countDocuments({ workspace }),
+    ApiKey.countDocuments({ workspace }),
   ]);
 
   const members = memberships.filter((m) => m.user);
@@ -71,7 +73,7 @@ export async function adminOverview(workspace: Types.ObjectId, days: number) {
     pipelines: { open: pipelines.length, scanning: open.scanning ?? 0, blocked: open.blocked ?? 0, approval: open.approval ?? 0, production: open.production ?? 0, released },
     approvals: Object.fromEntries(waiting),
     agent: { total: actions.length, done: agent.done ?? 0, failed: agent.failed ?? 0, declined: agent.declined ?? 0 },
-    automation: { repositories: automatic, integrations },
+    automation: { repositories: automatic, integrations, apiKeys },
     records: { repositories, scans: allScans, findings, pipelines: allPipelines, reports, activity: activities },
   };
 }
@@ -92,18 +94,26 @@ async function database() {
 }
 
 const workerChecks: Record<WorkerStatus, [HealthStatus, string]> = {
-  stopped: ['down', 'The worker has stopped, so scans and reminders do not run. Restart the server.'],
-  'no-scanners': ['down', 'SCANNER_DIR is not set or was missing when the server started. Scans stay queued.'],
-  failing: ['warning', 'The last run ended with an error. See the server log.'],
-  busy: ['ok', 'Running a scan.'],
-  idle: ['ok', 'Ready for the next scan.'],
+  stopped: ['down', 'No worker process is running, so scans, reports, pipelines and reminders wait. Start one with npm run worker.'],
+  'no-scanners': ['down', 'No running worker can scan: SCANNER_DIR is not set, was missing when it started, or WORKER_QUEUES leaves scans out. Scans stay queued.'],
+  failing: ['warning', 'Scheduled work ended with an error. See the log of the worker.'],
+  busy: ['ok', 'At work.'],
+  idle: ['ok', 'Ready for the next job.'],
 };
 
-async function scanners() {
-  if (!env.SCANNER_DIR) return check('scanners', 'Scanners', 'off', 'This server is not set up to run scans.');
-  const problem = await checkTools(path.resolve(env.SCANNER_DIR), env.SCANNER_IMAGE);
-  if (problem) return check('scanners', 'Scanners', 'down', problem);
-  return check('scanners', 'Scanners', 'ok', env.SCANNER_IMAGE ? 'Docker is running and the scanner image is installed.' : 'Installed on this server. They run without a container, so scan only repositories you trust.');
+async function workers() {
+  const { status, workers: count, running, scanners } = await workerStatus();
+  const [health, detail] = workerChecks[status];
+  return [
+    check('worker', 'Workers', health, health === 'ok' ? `${detail} ${count === 1 ? '1 process' : `${count} processes`}, ${running === 1 ? '1 job' : `${running} jobs`} running.` : detail),
+    scanners ? check('scanners', 'Scanners', scanners.status, scanners.detail) : check('scanners', 'Scanners', 'down', 'They cannot be checked, because no worker for scans is running.'),
+  ];
+}
+
+async function queue() {
+  const answers = await pingRedis();
+  if (answers === null) return check('queue', 'Job queue', 'down', 'REDIS_URL is empty, so scans and reports stay queued.');
+  return answers ? check('queue', 'Job queue', 'ok', 'Redis answers.') : check('queue', 'Job queue', 'down', 'Redis does not answer. New jobs are kept and start when it is back.');
 }
 
 async function email() {
@@ -120,6 +130,14 @@ async function github() {
   } catch (err) { return check('github', 'GitHub', 'down', (err as Error).message); }
 }
 
+async function threats() {
+  const lists = await threatStatus();
+  if (!lists) return check('threats', 'Attack lists', 'off', 'THREAT_FEEDS is false, so findings do not show which vulnerabilities are being attacked.');
+  if (lists.some((l) => !l.updatedAt)) return check('threats', 'Attack lists', 'warning', 'Not downloaded yet. A running worker does this within minutes, if it can reach cisa.gov and empiricalsecurity.com.');
+  const hours = Math.round((Date.now() - Math.min(...lists.map((l) => l.updatedAt!.getTime()))) / 3_600_000);
+  return check('threats', 'Attack lists', hours > 72 ? 'warning' : 'ok', `${lists[0]!.count} exploited vulnerabilities (CISA) and ${lists[1]!.count} attack forecasts (FIRST), updated ${hours ? `${hours} hours ago` : 'in the last hour'}.${lists.some((l) => l.error) ? ' The last update failed.' : ''}`);
+}
+
 async function gemini() {
   if (!env.GEMINI_API_KEY) return check('gemini', 'Gemini', 'off', 'No API key is set, so the AI agent is off.');
   const problem = await checkGemini();
@@ -132,20 +150,21 @@ let latest: { at: number; result: Promise<{ checkedAt: Date; checks: Check[] }> 
 export const forgetHealth = () => { latest = null; }; // for tests
 
 async function runChecks() {
-  const [db, tools, ...rest] = await Promise.all([database(), scanners(), email(), github(), gemini()]);
-  return { checkedAt: new Date(), checks: [db, check('worker', 'Scan worker', ...workerChecks[workerStatus()]), tools, ...rest] };
+  const [db, jobs, own, ...rest] = await Promise.all([database(), queue(), workers(), email(), github(), threats(), gemini()]);
+  return { checkedAt: new Date(), checks: [db, jobs, ...own, ...rest] };
 }
 
-/** The state of this server, the same for every workspace, and the waiting scans of this one. */
-export async function platformHealth(workspace: Types.ObjectId) {
+/** The state of this server, and the scans waiting in all organizations. Only counts, for platform admins. */
+export async function platformHealth() {
   const restored = dbStatus().lastOutage?.to.getTime() ?? 0; // a result from before the outage says nothing any more
   if (!latest || Date.now() - latest.at > FRESH_MS || latest.at < restored) latest = { at: Date.now(), result: runChecks() };
-  const [{ checkedAt, checks }, queued, running, oldest] = await Promise.all([
-    latest.result,
-    Scan.countDocuments({ workspace, status: 'queued' }),
-    Scan.countDocuments({ workspace, status: 'running' }),
-    Scan.findOne({ workspace, status: 'queued' }).sort({ createdAt: 1 }).select('createdAt').lean(),
-  ]);
+  const { result } = latest;
+  const [{ checkedAt, checks }, queued, running, oldest] = await acrossOrganizations(() => Promise.all([
+    result,
+    Scan.countDocuments({ status: 'queued' }),
+    Scan.countDocuments({ status: 'running' }),
+    Scan.findOne({ status: 'queued' }).sort({ createdAt: 1 }).select('createdAt').lean(),
+  ]));
   const status = checks.some((c) => c.status === 'down') ? 'down' : checks.some((c) => c.status === 'warning') ? 'warning' : 'ok';
   return {
     status, checkedAt, checks,

@@ -2,12 +2,14 @@ import type { InferSchemaType, QueryFilter, Types } from 'mongoose';
 import { logger } from '../config/logger.js';
 import { Finding, Membership, Notification, Pipeline, Policy, Repository, Scan, Workspace } from '../models/index.js';
 import { pipelineStages } from '../models/pipeline.js';
-import { mandatorySeverities, modulesFor } from '../models/shared.js';
+import { isActive, mandatorySeverities, modulesFor } from '../models/shared.js';
+import { inOrganization } from '../models/tenant.js';
 import { ApiError, conflict, notFound } from '../utils/errors.js';
 import { isDuplicate } from './accounts.js';
 import { logActivity } from './activity.js';
 import { afterStep, managersOf, newDeadline, nextStep, presentDeadline, sendReminder, settingsOf } from './approvals.js';
 import { evaluatePolicy } from './policies.js';
+import { isPlanLimit } from './plans.js';
 import { cancelScan, finished, queueScan } from './scans.js';
 import { visible, type Viewer } from './visibility.js';
 
@@ -88,7 +90,7 @@ async function blockers(p: PipelineDoc): Promise<string[]> {
   if (!scan || scan.commit !== p.commit || !['passed', 'warning', 'failed'].includes(scan.status) || !modulesFor(repository).every((m) => scan.modules.includes(m))) {
     return ['The current commit has no complete security scan'];
   }
-  const findings = await Finding.find({ _id: { $in: scan.findings }, status: { $ne: 'ignored' } }).select('severity scanner publishedAt').lean();
+  const findings = await Finding.find({ _id: { $in: scan.findings }, status: { $ne: 'ignored' } }).select('severity scanner publishedAt cve threat').lean();
   const policies = await Policy.find({ workspace: p.workspace, enabled: true }).lean();
   return [
     ...policies.map((policy) => evaluatePolicy(policy, findings)).filter((r) => r.blocking && !r.passed).map((r) => `${r.policy}: ${r.detail}`),
@@ -124,8 +126,7 @@ const blockAtFixing = (reasons: string[]) => ({
 export async function advancePipelines() {
   for (const p of await Pipeline.find({ status: 'scanning' }).sort({ updatedAt: 1 }).lean()) {
     try {
-      if (p.scan) await settle(p);
-      else await startScan(p);
+      await inOrganization(p.organization, () => (p.scan ? settle(p) : startScan(p)));
     } catch (err) {
       logger.error({ err, pipeline: String(p._id) }, 'Pipeline could not continue');
     }
@@ -141,6 +142,10 @@ async function startScan(p: PipelineDoc) {
     scan = await queueScan({ workspace: p.workspace, repository: p.repository, branch: p.branch, commit: p.commit, modules: modulesFor(repository), trigger: p.trigger });
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) return; // another scan of this repository is running: wait
+    if (isPlanLimit(err)) {
+      await move({ _id: p._id, status: 'scanning', commit: p.commit, scan: null }, { status: 'blocked', ...stage('scanning', { status: 'blocked', finishedAt: new Date(), detail: err.message }) }, `Blocked at Security Scanning. ${err.message}`);
+      return;
+    }
     throw err;
   }
   const attached = await Pipeline.findOneAndUpdate({ _id: p._id, status: 'scanning', commit: p.commit, scan: null }, {
@@ -175,7 +180,7 @@ async function settle(p: PipelineDoc) {
     ...stage('approval', { status: 'waiting', startedAt: now, detail: 'Waiting for an admin to approve this commit.' }),
   }, `${id} meets every blocking policy. Waiting for approval.`);
   if (!next) return;
-  const [repository, admins] = await Promise.all([Repository.findById(p.repository).lean(), Membership.find({ workspace: p.workspace, role: 'Admin' }).lean()]);
+  const [repository, admins] = await Promise.all([Repository.findById(p.repository).lean(), Membership.find({ workspace: p.workspace, role: 'Admin', ...isActive }).lean()]);
   await Notification.insertMany(admins.map((m) => ({
     workspace: p.workspace, user: m.user, kind: 'system', title: `${pipelineId(p)} is waiting for approval`,
     message: `${repository?.owner}/${repository?.name}@${p.branch} (${short(p.commit)}) passed its security scan.`, link: `/pipeline?run=${pipelineId(p)}`,
@@ -185,27 +190,27 @@ async function settle(p: PipelineDoc) {
 /** Any admin may approve a pipeline. When the deadline is missed it goes to the admins with no other admin above them. */
 async function adminLevels(workspace: Types.ObjectId) {
   const members = await Membership.find({ workspace }).lean();
-  const admins = members.filter((m) => m.role === 'Admin');
-  const top = admins.filter((m) => !managersOf(members, m).some((above) => above.role === 'Admin'));
+  const admins = members.filter((m) => m.role === 'Admin' && m.active !== false);
+  const top = admins.filter((m) => !managersOf(members, m).some((above) => admins.includes(above)));
   const users = (list: typeof members) => list.map((m) => m.user);
   return [{ level: 'Admin', users: users(admins) }, ...(top.length && top.length < admins.length ? [{ level: 'Senior admin', users: users(top) }] : [])];
 }
 
 /** Reminds admins of pipelines that wait for approval, like `remindClosures` does for evidence. */
 export async function remindPipelines(now = new Date()) {
-  for (const p of await Pipeline.find({ status: 'approval' }).lean()) {
+  for (const p of await Pipeline.find({ status: 'approval' }).lean()) await inOrganization(p.organization, async () => {
     try {
       const same = { _id: p._id, status: 'approval' as const, commit: p.commit, scan: p.scan };
       const deadline = p.deadline;
       if (!deadline) { // was already waiting before deadlines existed: the time starts now
         await Pipeline.updateOne({ ...same, deadline: null }, { $set: { deadline: await newDeadline(p.workspace, 'pipeline', now) } });
-        continue;
+        return;
       }
       const levels = await adminLevels(p.workspace);
       const at = Math.min(deadline.level, levels.length - 1);
       const current = { ...deadline, level: at };
       const step = nextStep(current, await settingsOf(p.workspace), levels.length, now);
-      if (!step) continue;
+      if (!step) return;
       const next = afterStep(current, step, now);
       const first = step === 'escalated' || !deadline.overdueAt;
       const level = levels[next.level]!;
@@ -213,7 +218,7 @@ export async function remindPipelines(now = new Date()) {
       const claimed = step !== 'reminder' && first
         ? await move(claim, { deadline: next }, step === 'overdue' ? 'The approval is overdue.' : `The approval was escalated to: ${level.level}.`)
         : (await Pipeline.updateOne(claim, { $set: { deadline: next } })).modifiedCount;
-      if (!claimed) continue;
+      if (!claimed) return;
       const repository = await Repository.findById(p.repository).lean();
       await sendReminder({
         workspace: p.workspace, repository: p.repository, subject: { pipeline: p._id }, step, first, level: level.level,
@@ -223,7 +228,7 @@ export async function remindPipelines(now = new Date()) {
     } catch (err) {
       logger.error({ err, pipeline: String(p._id) }, 'Could not send approval reminders');
     }
-  }
+  });
 }
 
 /** Called after a closure decision. Continues pipelines that waited only for it, without another scan. */

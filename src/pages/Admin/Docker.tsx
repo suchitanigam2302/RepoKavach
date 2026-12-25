@@ -42,7 +42,7 @@ function Live() {
                 </p>
               </div>
               <StatusBadge meta={dockerMeta[s.state]} />
-              {s.state !== 'connected' && s.state !== 'unavailable' && <Link to="/admin/integrations" className="btn-secondary !py-2 text-xs">Open Integrations</Link>}
+              {s.state !== 'connected' && s.state !== 'unavailable' && <Link to="/organization/integrations" className="btn-secondary !py-2 text-xs">Open Integrations</Link>}
             </div>
             {s.state === 'unavailable' && <p role="alert" className="px-1 text-sm text-red-400">Start Docker on the server. This page continues by itself. Until then, scans that need Docker end with an error.</p>}
             {s.state === 'connected' && (

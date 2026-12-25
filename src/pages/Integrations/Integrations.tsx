@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
   Github, Container, Workflow, MessageSquare, Mail, KanbanSquare,
   Link2, Unlink, Settings2, CheckCircle2, XCircle,
@@ -27,7 +27,6 @@ function githubBadge(g: GithubState | null) {
   return worst ? githubMeta[worst] : dockerMeta.disconnected;
 }
 
-/** Cards without fields cannot be connected yet. */
 const definitions: Definition[] = [
   { id: 'github', name: 'GitHub', category: 'Source Control', icon: Github, description: 'Scan repositories of your own account or of an organization. Public ones can also be added by link.' },
   { id: 'slack', name: 'Slack', category: 'Notifications', icon: MessageSquare, description: 'Send the result of every scan to a Slack channel.', fields: [
@@ -43,17 +42,17 @@ const definitions: Definition[] = [
   { id: 'docker', name: 'Docker', category: 'Containers', icon: Container, description: 'Watch the containers on this server, find risky settings and scan images for vulnerabilities.', ending: 'This workspace can no longer see the containers, and scans of linked images end with an error until you connect it again.', fields: [
     { key: 'accessKey', label: 'Docker access key', placeholder: 'DOCKER_ACCESS_KEY from the server settings', secret: true },
   ] },
-  { id: 'actions', name: 'GitHub Actions', category: 'CI/CD', icon: Workflow, description: 'Start scans from your GitHub workflows. Not available yet.' },
+  { id: 'actions', category: 'CI/CD', icon: Workflow, name: 'Build Servers', description: 'Scan every change in GitHub Actions or another build server, and stop the build if it does not pass.' },
 ];
 
 export default function Integrations() {
   const state = useApi<IntegrationState[]>('/integrations');
-  const isAdmin = useAccount().role === 'Admin';
+  const { role, platformAdmin } = useAccount();
+  const isAdmin = role === 'Admin';
   const outage = useConnection().state !== 'connected';
   const dockerStatus = useApi<DockerStatus>(isAdmin ? '/docker/status' : null, () => 10_000);
   const docker = outage || dockerStatus.error ? null : dockerStatus.data; // an old answer may no longer be true
   const github = useApi<GithubState>('/github', () => 15_000).data;
-  const inAdmin = useLocation().pathname.startsWith('/admin');
   const { busy, act } = useAction();
   const { toast } = useToast();
   const [configuring, setConfiguring] = useState<(Definition & { connected: boolean }) | null>(null);
@@ -102,11 +101,11 @@ export default function Integrations() {
                 }`}>
                   <Icon className={`w-5 h-5 ${i.connected ? 'text-blue-400' : 'text-slate-500'}`} />
                 </div>
-                <StatusBadge
+                {d.id !== 'actions' && <StatusBadge
                   meta={d.id === 'github' ? githubBadge(github) : isDocker ? dockerMeta[docker?.state ?? 'unknown'] : i.connected
                     ? { label: 'Connected', text: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', dot: 'bg-emerald-400' }
-                    : { label: d.fields ? 'Not connected' : 'Not available yet', text: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30', dot: 'bg-slate-400' }}
-                />
+                    : { label: 'Not connected', text: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30', dot: 'bg-slate-400' }}
+                />}
               </div>
 
               <h3 className="text-sm font-semibold text-white flex items-center gap-2">
@@ -118,16 +117,17 @@ export default function Integrations() {
               {isDocker && docker && docker.state !== 'disconnected' && (
                 <div className="mt-4 text-xs">
                   {docker.engine
-                    ? <p className="text-slate-300">Docker {docker.engine.version}: {docker.engine.running} of {docker.engine.containers} containers running, {docker.engine.images} images. <Link to="/admin/docker" className="text-blue-400 hover:underline">Open Docker</Link></p>
+                    ? <p className="text-slate-300">Docker {docker.engine.version}: {docker.engine.running} of {docker.engine.containers} containers running, {docker.engine.images} images.{platformAdmin && <> <Link to="/platform/docker" className="text-blue-400 hover:underline">Open Docker</Link></>}</p>
                     : <p role={off ? undefined : 'alert'} className={off ? 'text-slate-400' : 'text-red-400'}>{off ? 'The person who runs this server has to set DOCKER_ACCESS_KEY in its .env file and restart it.' : docker.detail}</p>}
                 </div>
               )}
               {isDocker && dockerStatus.error && !outage && <p role="alert" className="mt-4 text-xs text-red-400">{dockerStatus.error}</p>}
 
+              {d.id === 'actions' && <div className="mt-5 pt-4 border-t border-white/[0.05]"><Link to="/integrations/ci" className="btn-secondary w-full justify-center !py-2 text-xs"><Settings2 className="w-3.5 h-3.5" /> Set up</Link></div>}
               {d.id === 'github' && (
                 <>
                   {github?.enabled && <p className="mt-4 text-xs text-slate-300">Your account: {github.account?.login ?? 'not connected'}. Organizations: {github.organizations.map((o) => o.login).join(', ') || 'none'}.</p>}
-                  <div className="mt-5 pt-4 border-t border-white/[0.05]"><Link to={inAdmin ? '/admin/integrations/github' : '/integrations/github'} className="btn-secondary w-full justify-center !py-2 text-xs"><Settings2 className="w-3.5 h-3.5" /> Manage</Link></div>
+                  <div className="mt-5 pt-4 border-t border-white/[0.05]"><Link to="/integrations/github" className="btn-secondary w-full justify-center !py-2 text-xs"><Settings2 className="w-3.5 h-3.5" /> Manage</Link></div>
                 </>
               )}
 

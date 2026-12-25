@@ -26,7 +26,7 @@ export default function PlatformHealth() {
 }
 
 function Live() {
-  const state = useApi<Health>('/admin/health', () => 15_000);
+  const state = useApi<Health>('/platform/health', () => 15_000);
   const outage = useOutageChecks();
   return (
     <div>
@@ -71,9 +71,9 @@ function Details({ health: { status, checkedAt, checks, queue, server } }: { hea
   const { icon: Icon, text, cls } = summary[status];
   const figures = [
     ['Server running for', uptime(server.startedAt), `Since ${formatDate(server.startedAt, timezone)}`],
-    ['Memory in use', `${server.memoryMb} MB`, 'API and scan worker'],
-    ['Scans waiting', queue.queued, queue.oldestAt ? `Oldest for ${duration(queue.oldestAt, null)}` : 'In this workspace'],
-    ['Scans running', queue.running, 'In this workspace'],
+    ['Memory in use', `${server.memoryMb} MB`, 'By the API'],
+    ['Scans waiting', queue.queued, queue.oldestAt ? `Oldest for ${duration(queue.oldestAt, null)}` : 'In all organizations'],
+    ['Scans running', queue.running, 'In all organizations'],
   ] as const;
   return (
     <>

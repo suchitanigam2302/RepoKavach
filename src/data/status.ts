@@ -1,4 +1,4 @@
-import type { AgentStatus, ApprovalState, DockerState, HealthStatus, PipelineStatus, RemediationStatus, Severity } from './types';
+import type { Scan, AgentStatus, ApprovalState, DockerState, HealthStatus, Job, PipelineStatus, RemediationStatus, Severity } from './types';
 
 export const severityMeta: Record<Severity, { label: string; text: string; bg: string; border: string; dot: string }> = {
   critical: { label: 'Critical', text: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30', dot: 'bg-red-400' },
@@ -32,6 +32,16 @@ export const pipelineStatusMeta: Record<PipelineStatus, (typeof statusMeta)[stri
   rejected: { ...statusMeta.failed, label: 'Rejected' },
   cancelled: { ...statusMeta.cancelled, label: 'Closed' },
 };
+
+export const jobMeta: Record<Job['status'], (typeof statusMeta)[string]> = {
+  queued: statusMeta.queued,
+  running: statusMeta.running,
+  done: { ...statusMeta.passed, label: 'Done' },
+  failed: statusMeta.failed,
+  cancelled: statusMeta.cancelled,
+};
+
+export const isJobActive = (job: Job | null) => job?.status === 'queued' || job?.status === 'running';
 
 export const agentStatusMeta: Record<AgentStatus, (typeof statusMeta)[string]> = {
   awaiting: { ...statusMeta.waiting, label: 'Needs authorization' },
@@ -93,3 +103,8 @@ export const remediationMeta: Record<RemediationStatus, (typeof statusMeta)[stri
 export const approvalStates: { value: ApprovalState; label: string }[] = [
   { value: 'pending', label: 'All pending' }, { value: 'overdue', label: 'Overdue' }, { value: 'escalated', label: 'Escalated' },
 ];
+
+/** How a scan began, after "Security scan of …,". */
+export const triggerText: Record<Scan['trigger'], string> = {
+  manual: 'started by hand', push: 'started by a push', pull_request: 'started by a pull request', schedule: 'started by its schedule', ci: 'started by a build server',
+};

@@ -116,7 +116,7 @@ describe('modules of the admin panel', () => {
 
   it('policies: creates, edits, switches off and deletes', async () => {
     const admin = await register();
-    expect((await admin.get('/policies').expect(200)).body).toHaveLength(4);
+    expect((await admin.get('/policies').expect(200)).body).toHaveLength(5);
     const { body: made } = await admin.post('/policies', { ...threshold, config: { maxCritical: 0, maxHigh: 5 } }).expect(201);
     expect(made).toMatchObject({ enabled: true, config: { maxCritical: 0, maxHigh: 5 } });
     expect((await admin.post('/policies', threshold).expect(409)).body.error.message).toContain('already exists');
@@ -127,21 +127,21 @@ describe('modules of the admin panel', () => {
     await admin.del(`/policies/${made.id}`).expect(204);
     await admin.del(`/policies/${made.id}`).expect(404);
     await admin.put(`/policies/${ID}`, threshold).expect(404);
-    expect((await admin.get('/policies')).body).toHaveLength(4);
+    expect((await admin.get('/policies')).body).toHaveLength(5);
   });
 
   it('policies: every request sees the default rules, also after an interrupted start', async () => {
     const admin = await register();
     const lists = await Promise.all([1, 2, 3, 4].map(() => admin.get('/policies').expect(200)));
-    expect(lists.map((l) => l.body.length)).toEqual([4, 4, 4, 4]);
+    expect(lists.map((l) => l.body.length)).toEqual([5, 5, 5, 5]);
 
     const other = await register();
     const spy = vi.spyOn(Policy, 'insertMany').mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'MongoNetworkError' }));
     await other.get('/policies').expect(503);
     spy.mockRestore();
-    expect((await other.get('/policies').expect(200)).body).toHaveLength(4);
+    expect((await other.get('/policies').expect(200)).body).toHaveLength(5);
     await other.del(`/policies/${(await other.get('/policies')).body[0].id}`).expect(204);
-    expect((await other.get('/policies')).body).toHaveLength(3); // deleted ones do not come back
+    expect((await other.get('/policies')).body).toHaveLength(4); // deleted ones do not come back
   });
 
   it('policies: refuses rules that would mean something else', async () => {

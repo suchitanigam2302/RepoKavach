@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { env } from '../src/config/env.js';
 import { runScan } from '../src/jobs/scanJob.js';
-import { Activity, Integration, Membership, Repository, Scan } from '../src/models/index.js';
+import { Activity, Integration, Membership, Repository, Scan, User } from '../src/models/index.js';
 import { containerRisks, portsOf, type ContainerInfo } from '../src/scanners/containerRisks.js';
 import { imageName, redactLog } from '../src/scanners/docker.js';
 import { finalize, fromTrivyImage, type RawFinding } from '../src/scanners/normalize.js';
@@ -58,7 +58,9 @@ async function account() {
   const { body } = await request(app).post('/api/v1/auth/register').send({ name: 'U', email: `docker${++n}@example.com`, password: 'correct horse 1', workspace: 'W' }).expect(201);
   const call = (method: 'get' | 'post' | 'put' | 'delete') => (p: string, b?: object) => request(app)[method](`/api/v1${p}`).set({ Authorization: `Bearer ${body.accessToken}` }).send(b);
   const membership = (await Membership.findOne({ user: body.user.id }))!;
-  return { get: call('get'), post: call('post'), put: call('put'), del: call('delete'), workspace: membership.workspace as Types.ObjectId, role: (role: string) => Membership.updateOne({ _id: membership._id }, { role }) };
+  const platformAdmin = (value: boolean) => User.updateOne({ _id: body.user.id }, { platformAdmin: value });
+  await platformAdmin(true);
+  return { get: call('get'), post: call('post'), put: call('put'), del: call('delete'), workspace: membership.workspace as Types.ObjectId, platformAdmin, role: (role: string) => Membership.updateOne({ _id: membership._id }, { role }) };
 }
 async function connected() {
   const user = await account();
@@ -108,6 +110,13 @@ describe('access to Docker', () => {
       await user.put(`/repositories/${'a'.repeat(24)}/image`, { image: 'shop:1.4' }).expect(403);
     }
     await request(app).get('/api/v1/docker/status').expect(401);
+  });
+
+  it('shows containers and logs only to platform admins, and images to every admin with the key', async () => {
+    const user = await connected();
+    await user.platformAdmin(false);
+    for (const p of ['/docker/containers', `/docker/containers/${C1}/logs`]) await user.get(p).expect(404);
+    for (const p of ['/docker/status', '/docker/images']) await user.get(p).expect(200);
   });
 
   it('ends when the server key changes or is removed, and after disconnecting', async () => {

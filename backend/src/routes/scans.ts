@@ -2,12 +2,14 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { Finding, Repository, Scan } from '../models/index.js';
+import { Finding, Job, Repository, Scan } from '../models/index.js';
 import { scanModules } from '../models/shared.js';
 import { scanStatuses } from '../models/security.js';
 import { logActivity } from '../services/activity.js';
 import { parseRepoUrl } from '../services/github.js';
+import { presentJob } from '../services/jobs.js';
 import { cancelScan, connectRepository, presentScan, queueScan } from '../services/scans.js';
+import { sarifOf } from '../services/sarif.js';
 import { logName, visible, visibleRepos, type Viewer } from '../services/visibility.js';
 import { sendCsv, toCsv } from '../utils/csv.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
@@ -88,14 +90,22 @@ async function findOne(viewer: Viewer, params: unknown) {
 
 scans.get('/:id', async (req, res) => {
   const scan = await findOne(req.auth!, req.params);
-  const repository = await Repository.findById(scan.repository).lean();
+  const [repository, job] = await Promise.all([Repository.findById(scan.repository).lean(), Job.findOne({ scan: scan._id }).lean()]);
   const found = await Finding.find({ _id: { $in: scan.findings } }).lean();
   const order = ['critical', 'high', 'medium', 'low'];
+  const rank = (f: (typeof found)[number]) => (f.threat?.exploited ? 0 : 10) + order.indexOf(f.severity) - (f.threat?.epss ?? 0) / 2;
   res.json({
     ...presentScan(scan, repository, true),
-    findings: found.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity)).slice(0, 200).map((f) => presentFinding(f, repository?.name)),
+    findings: found.sort((a, b) => rank(a) - rank(b)).slice(0, 200).map((f) => presentFinding(f, repository?.name)),
     findingCount: found.length,
+    job: job && presentJob(job),
   });
+});
+
+/** The findings in the format that GitHub code scanning and most editors read. */
+scans.get('/:id/sarif', async (req, res) => {
+  const scan = await findOne(req.auth!, req.params);
+  res.attachment(`SCN-${scan.number}.sarif`).type('application/sarif+json').send(JSON.stringify(await sarifOf(scan)));
 });
 
 scans.post('/:id/cancel', developer, async (req, res) => {

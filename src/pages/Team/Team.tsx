@@ -201,7 +201,7 @@ export default function Team() {
                       {m.status === 'active' ? (
                         <span className="badge bg-emerald-500/10 border-emerald-500/30 text-emerald-400">Active</span>
                       ) : (
-                        <span className="badge bg-yellow-500/10 border-yellow-500/30 text-yellow-400">Invited</span>
+                        <span className={`badge ${m.status === 'invited' ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-400' : 'bg-slate-500/10 border-slate-500/30 text-slate-400'}`}>{m.status === 'invited' ? 'Invited' : 'Deactivated'}</span>
                       )}
                     </td>
                     <td className="table-cell text-xs text-slate-400">{m.status === 'invited' ? 'Pending' : timeAgo(m.lastActiveAt)}</td>

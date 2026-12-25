@@ -7,6 +7,7 @@ const defaults = [
   { name: 'Zero Critical Policy', description: 'Fail any scan that reports a critical severity vulnerability.', category: 'threshold', config: { maxCritical: 0 } },
   { name: 'High Severity Limit', description: 'Fail a scan when high severity findings exceed the allowed budget.', category: 'threshold', config: { maxHigh: 3 } },
   { name: 'Secrets Detection', description: 'Fail scans that detect hardcoded secrets, keys or tokens in source.', category: 'gate', config: { failOnSecrets: true } },
+  { name: 'No Exploited Vulnerabilities', description: 'Fail scans with a vulnerability that is on the CISA list of known exploited vulnerabilities, whatever its severity.', category: 'gate', config: { failOnExploited: true } },
   { name: 'Stale Dependency Check', description: 'Warn when dependencies have advisories that have been public for more than 90 days.', category: 'compliance', config: { maxAgeDays: 90 } },
 ] as const;
 
@@ -17,12 +18,12 @@ export async function ensureDefaultPolicies(workspace: Types.ObjectId) {
   await Workspace.updateOne({ _id: workspace }, { policiesSeeded: true });
 }
 
-export interface PolicyInput { severity: string; scanner: string; publishedAt?: Date | null }
+export interface PolicyInput { severity: string; scanner: string; publishedAt?: Date | null; cve?: string | null; threat?: { exploited: boolean } | null }
 type PolicyDoc = Pick<InferSchemaType<typeof Policy.schema>, 'name' | 'category' | 'config'>;
 
 /** Every rule set on the policy must hold. Compliance policies warn; the others fail the scan. */
 export function evaluatePolicy(policy: PolicyDoc, findings: PolicyInput[]) {
-  const { maxCritical, maxHigh, failOnSecrets, maxAgeDays } = policy.config ?? {};
+  const { maxCritical, maxHigh, failOnSecrets, failOnExploited, maxAgeDays } = policy.config ?? {};
   const count = (test: (f: PolicyInput) => boolean) => findings.filter(test).length;
   const checks: { ok: boolean; text: string }[] = [];
   if (maxCritical != null) {
@@ -36,6 +37,11 @@ export function evaluatePolicy(policy: PolicyDoc, findings: PolicyInput[]) {
   if (failOnSecrets) {
     const n = count((f) => f.scanner === 'gitleaks');
     checks.push({ ok: n === 0, text: `${n} secrets (allowed 0)` });
+  }
+  if (failOnExploited) {
+    const n = count((f) => Boolean(f.threat?.exploited));
+    const unknown = count((f) => Boolean(f.cve) && !f.threat); // the list has not been downloaded yet
+    checks.push({ ok: n === 0, text: `${n} known to be exploited (allowed 0)${unknown ? `, ${unknown} not compared with the list yet` : ''}` });
   }
   if (maxAgeDays != null) {
     const n = count((f) => !!f.publishedAt && Date.now() - f.publishedAt.getTime() > maxAgeDays * 86_400_000);

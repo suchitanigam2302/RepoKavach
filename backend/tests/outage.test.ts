@@ -7,8 +7,9 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { connectWithRetry, databaseGone, disconnectDb } from '../src/config/db.js';
-import { startWorker, workerStatus } from '../src/jobs/worker.js';
-import { Activity, Policy } from '../src/models/index.js';
+import { startWorker } from '../src/jobs/worker.js';
+import { workerStatus } from '../src/jobs/workerState.js';
+import { Activity, Policy, WorkerState, User } from '../src/models/index.js';
 
 /** A MongoDB of its own, that these tests really stop and start again. The app reaches it through a small relay, which can also go silent. */
 const cache = path.resolve('node_modules/.cache/mongodb');
@@ -65,19 +66,20 @@ describe('database outage', () => {
     expect((await health()).connection).toBe('connected');
     const { body } = await request(app).post(url('/auth/register')).send({ name: 'Ada', email: 'ada@example.com', password: 'correct horse 1', workspace: 'W' }).expect(201);
     token = body.accessToken;
+    await User.updateOne({}, { platformAdmin: true });
     expect((await Policy.collection.indexes()).some((i) => i.unique && i.key.name)).toBe(true); // rules that keep data unique exist
   }, 40_000);
 
   it('notices a shutdown at once, refuses quickly, and recovers with all data', async () => {
-    expect((await get('/admin/health').expect(200)).body.checks[0]).toMatchObject({ key: 'database', status: 'ok' });
-    const worker = startWorker();
-    await vi.waitFor(() => expect(workerStatus()).not.toBe('stopped'));
+    expect((await get('/platform/health').expect(200)).body.checks[0]).toMatchObject({ key: 'database', status: 'ok' });
+    const stopWorker = await startWorker();
+    await vi.waitFor(async () => expect((await workerStatus()).status).not.toBe('stopped'), { timeout: 5000 });
     const before = await Activity.countDocuments();
     await stop();
     await until('reconnecting', 3000);
 
     const started = Date.now();
-    for (const p of ['/admin/health', '/me', '/team', '/activity']) {
+    for (const p of ['/platform/health', '/me', '/team', '/activity']) {
       const res = await get(p).expect(503);
       expect(res.body.error).toMatchObject({ code: 'unavailable', message: expect.stringContaining('database is not answering') });
       expect(res.headers['retry-after']).toBe('5');
@@ -95,11 +97,11 @@ describe('database outage', () => {
     expect((await health()).lastOutage!.from).toBe(since);
     await get('/me').expect(200); // still signed in
     expect(await Activity.countDocuments()).toBe(before);
-    const { body } = await get('/admin/health').expect(200); // checked again, not the result from before
+    const { body } = await get('/platform/health').expect(200); // checked again, not the result from before
     expect(body.checks[0]).toMatchObject({ status: 'ok', detail: expect.stringMatching(/Last outage: .* UTC, for \d+ seconds/) });
-    await vi.waitFor(() => expect(workerStatus()).not.toMatch(/stopped|failing/), { timeout: 5000 });
-    worker();
-    await new Promise((r) => setTimeout(r, 1700)); // let its loop end
+    const back = Date.now(); // seen again after the outage, not only before it
+    await vi.waitFor(async () => { expect((await WorkerState.findOne().lean())!.seenAt.getTime()).toBeGreaterThan(back); expect((await workerStatus()).status).not.toMatch(/stopped|failing/); }, { timeout: 12_000 });
+    await stopWorker();
   }, 40_000);
 
   it('notices a database that stays connected but no longer answers', async () => {

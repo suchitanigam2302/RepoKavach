@@ -1,5 +1,5 @@
 import { Schema, model } from 'mongoose';
-import { deadlineSchema, ref, text, workspaceRef } from './shared.js';
+import { deadlineSchema, owned, ref, text } from './shared.js';
 
 export const pipelineStages = ['development', 'scanning', 'fixing', 'approval', 'production'] as const;
 /** scanning → blocked or approval → production (approved, not released yet) → released. */
@@ -15,7 +15,7 @@ const stage = new Schema({
 
 /** One change on its way to production. New commits on the branch continue the same pipeline until it is closed. */
 export const Pipeline = model('Pipeline', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   repository: ref('Repository'),
   number: { type: Number, required: true },
   trigger: { type: String, enum: ['push', 'pull_request', 'manual'], required: true },

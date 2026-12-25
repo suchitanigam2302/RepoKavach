@@ -1,10 +1,13 @@
 import type { InferSchemaType, QueryFilter, Types } from 'mongoose';
 import { ApprovalReminder, Finding, Job, Pipeline, Repository, Scan, Workspace } from '../models/index.js';
 import type { scanModules } from '../models/shared.js';
+import { organizationOf } from '../models/tenant.js';
 import { conflict } from '../utils/errors.js';
 import { isDuplicate } from './accounts.js';
 import { fetchRepo } from './github.js';
 import { isDenied, tokenFor } from './githubAccess.js';
+import { enqueue } from './jobs.js';
+import { countScan, requireRepositoryRoom } from './plans.js';
 import { visibleRepos, type Viewer } from './visibility.js';
 
 export const stageKeys = ['validate', 'source', 'secrets', 'dependencies', 'container', 'aggregate', 'risk', 'result'] as const;
@@ -33,6 +36,7 @@ export async function connectRepository(viewer: Viewer, owner: string, name: str
   if (lost && !info.private) await Repository.updateOne({ ...where, shared: { $ne: false } }, { $set: { githubAccountId: null, githubUser: null }, $unset: { webhook: 1 } });
   const existing = await Repository.findOneAndUpdate(where, info, { returnDocument: 'after' });
   if (existing) return { repository: existing, created: false };
+  await requireRepositoryRoom(await organizationOf(workspace));
   try {
     return { repository: await Repository.create({ workspace, ...info }), created: true };
   } catch (err) {
@@ -43,15 +47,16 @@ export async function connectRepository(viewer: Viewer, owner: string, name: str
 
 export async function queueScan(input: {
   workspace: Types.ObjectId; repository: Types.ObjectId; branch: string; modules: (typeof scanModules)[number][];
-  trigger: 'manual' | 'push' | 'pull_request' | 'schedule'; requestedBy?: Types.ObjectId;
+  trigger: ScanDoc['trigger']; requestedBy?: Types.ObjectId;
   /** Scan exactly this commit instead of the newest one on the branch. */
   commit?: string;
 }) {
   const active = await Scan.exists({ repository: input.repository, status: { $in: ['queued', 'running'] } });
   if (active) throw conflict('A scan of this repository is already in progress.');
+  await countScan(await organizationOf(input.workspace));
   const counter = await Workspace.findByIdAndUpdate(input.workspace, { $inc: { scanCounter: 1 } }, { returnDocument: 'after' });
   const scan = await Scan.create({ ...input, number: counter!.scanCounter, stages: stageKeys.map((key) => ({ key })) });
-  await Job.create({ type: 'scan', scan: scan._id });
+  await enqueue({ type: 'scan', scan: scan._id, workspace: input.workspace, repository: input.repository });
   return scan;
 }
 
@@ -60,7 +65,7 @@ type ScanDoc = InferSchemaType<typeof Scan.schema>;
 /** Stops a waiting or running scan. False: it had already finished. */
 export async function cancelScan(where: QueryFilter<ScanDoc>) {
   const scan = await Scan.findOneAndUpdate({ ...where, status: { $in: ['queued', 'running'] } }, { status: 'cancelled', finishedAt: new Date() });
-  if (scan) await Job.updateOne({ scan: scan._id, status: 'queued' }, { status: 'done' });
+  if (scan) await Job.updateOne({ scan: scan._id, status: 'queued' }, { status: 'cancelled', finishedAt: new Date(), nextAttemptAt: null });
   return Boolean(scan);
 }
 

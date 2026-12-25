@@ -6,6 +6,7 @@ import { databaseGone } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { Repository } from '../models/index.js';
+import { inOrganization } from '../models/tenant.js';
 import { accountRevoked, installationChanged, isAuthorized } from '../services/githubAccess.js';
 import { closePipeline, pipelineId, recordChange } from '../services/pipelines.js';
 import { decrypt } from '../utils/crypto.js';
@@ -68,7 +69,7 @@ webhooks.post('/github/:id', rawBody, async (req, res) => {
   // An unknown repository gets the same answer as a wrong signature.
   const payload = checkSignature(req, repo?.webhook?.secret ? decrypt(repo.webhook.secret) : undefined);
   if (parse(z.object({ repository }), payload).repository.id !== repo!.githubId) throw badRequest('This webhook belongs to another repository.');
-  const pipeline = await handleEvent(repo!, req.get('x-github-event'), payload);
+  const pipeline = await inOrganization(repo!.organization, () => handleEvent(repo!, req.get('x-github-event'), payload));
   res.status(202).json({ pipeline: pipeline && pipelineId(pipeline) });
 });
 
@@ -89,9 +90,8 @@ webhooks.post('/github-app', rawBody, async (req, res) => {
     await installationChanged(installation.id, '');
     const repos = await Repository.find({ githubId: r.id, githubAccountId: r.owner.id, shared: { $ne: false }, 'webhook.enabledAt': { $ne: null }, 'webhook.secret': null }).lean();
     for (const repo of repos) {
-      if (!(await isAuthorized(repo))) continue;
       // A problem in one workspace must not stop the others.
-      await handleEvent(repo, event, payload).catch((err) => { if (databaseGone(err)) throw err; logger.error({ err, repository: String(repo._id) }, 'Could not handle a GitHub event'); });
+      await inOrganization(repo.organization, async () => { if (await isAuthorized(repo)) await handleEvent(repo, event, payload); }).catch((err) => { if (databaseGone(err)) throw err; logger.error({ err, repository: String(repo._id) }, 'Could not handle a GitHub event'); });
     }
   }
   res.status(202).json({ received: true }); // says nothing about who uses the repository

@@ -16,6 +16,7 @@ import { agentTools } from '../src/services/agentTools.js';
 import { testOutbox } from '../src/services/mailer.js';
 import { advancePipelines } from '../src/services/pipelines.js';
 import { useTestDb } from './db.js';
+import { runJobs } from './jobs.js';
 
 vi.mock('../src/scanners/tools.js', { spy: true });
 
@@ -178,6 +179,7 @@ describe('AI DevSecOps agent', () => {
     expect((await admin.get('/pipelines/PL-1')).body.status).toBe('scanning');
 
     const report = (await tool('generate_report', { format: 'CSV', repository: repo })).result;
+    await runJobs(toolDir);
     expect((await admin.get(`/reports/${report.id}/download`).expect(200)).text).toContain('Injection');
     expect((await tool('list_reports')).result[0].id).toBe(report.id);
     expect((await tool('get_security_overview')).result.findings.open).toBe(1);

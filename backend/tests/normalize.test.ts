@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { finalize, fromGitleaks, fromSemgrep, fromTrivy } from '../src/scanners/normalize.js';
 import { containerArgs, run } from '../src/scanners/run.js';
 import { relative } from '../src/scanners/tools.js';
-import { sendSummaries } from '../src/jobs/worker.js';
+import { sendSummaries } from '../src/jobs/schedule.js';
 import { User } from '../src/models/index.js';
 import { useTestDb } from './db.js';
 

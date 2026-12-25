@@ -5,12 +5,13 @@ import { DeadlineBadges, DeadlineText, ReminderHistory } from '@/components/comm
 import { EmptyState, Modal, PageHeader, StatusBadge } from '@/components/common/ui';
 import { Select } from '@/components/common/controls';
 import { Loadable, Pager } from '@/components/common/data';
+import { JobPanel } from '@/components/common/JobPanel';
 import { StageList } from '@/components/common/StageList';
 import { useAccount, useCanEdit } from '@/context/AuthContext';
 import { useRepos } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
 import { pipelineStageLabels, stageLabels } from '@/data/stages';
-import { approvalStates, pipelineStatusMeta, statusMeta } from '@/data/status';
+import { approvalStates, isJobActive, pipelineStatusMeta, statusMeta } from '@/data/status';
 import type { Page, Pipeline, PipelineDetail, PipelineStageKey, RepoDetails, ScanDetail } from '@/data/types';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
@@ -172,7 +173,7 @@ function RunDetails({ run, reload }: { run: PipelineDetail; reload: () => Promis
           <StatusBadge meta={statusMeta[stage.status]} />
         </div>
         <p className="text-sm text-slate-300 leading-relaxed break-words">
-          {stage.detail || (stage.key === 'scanning' && run.status === 'scanning' ? 'Waiting for the scan worker, which runs one scan at a time.' : 'This stage starts when every stage before it is complete.')}
+          {stage.detail || (stage.key === 'scanning' && run.status === 'scanning' ? 'Waiting for another scan of this repository, or for a worker.' : 'This stage starts when every stage before it is complete.')}
         </p>
         {stage.key === 'scanning' && run.scanId && <ScanLogs key={run.scanId} id={run.scanId} />}
         {stage.key === 'approval' && <div className="mt-3 space-y-4">{run.deadline && <DeadlineText deadline={run.deadline} />}<ReminderHistory reminders={run.reminders} /></div>}
@@ -224,12 +225,13 @@ function RunDetails({ run, reload }: { run: PipelineDetail; reload: () => Promis
 
 /** The stages and scanner output of the pipeline's scan, refreshed while it runs. */
 function ScanLogs({ id }: { id: string }) {
-  const { data: scan } = useApi<ScanDetail>(`/scans/${id}`, (s) => (s.status === 'queued' || s.status === 'running' ? 2000 : null));
+  const { data: scan } = useApi<ScanDetail>(`/scans/${id}`, (s) => (s.status === 'queued' || s.status === 'running' || isJobActive(s.job) ? 2000 : null));
   if (!scan) return null;
   const log = scan.stages.filter((s) => s.log?.trim()).map((s) => `# ${stageLabels[s.key]}\n${s.log!.trim()}`).join('\n\n');
   return (
     <div className="mt-4 space-y-4">
       <StageList stages={scan.stages} />
+      {scan.job && <JobPanel job={scan.job} />}
       {log && <pre className="max-h-72 overflow-auto font-mono text-xs text-slate-400 bg-surface-950/60 border border-white/[0.05] rounded-lg px-4 py-3 whitespace-pre-wrap break-words">{log}</pre>}
       <Link to={`/scans/${id}`} className="inline-block text-xs font-medium text-blue-400 hover:text-blue-300">Open {id} with all findings</Link>
     </div>

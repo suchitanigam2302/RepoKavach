@@ -1,8 +1,8 @@
 import { Schema, model } from 'mongoose';
-import { deadlineSchema, ref, remediationStatuses, scanModules, severities, severityCounts, text, workspaceRef } from './shared.js';
+import { deadlineSchema, owned, ref, remediationStatuses, scanModules, severities, severityCounts, text } from './shared.js';
 
 export const Repository = model('Repository', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   githubId: { type: Number, required: true },
   githubAccountId: { type: Number, default: null }, // the GitHub account that gives access through the GitHub App. null = a public repository added by link
   githubUser: { type: Schema.Types.ObjectId, ref: 'User', default: null }, // set if that is this member's personal account. null = an organization
@@ -15,8 +15,9 @@ export const Repository = model('Repository', new Schema({
   lastScanAt: Date,
   score: { type: Number, min: 0, max: 100, default: null }, // null = never scanned
   image: { type: String, maxlength: 255 }, // name:tag on this server's Docker, set by an admin with Docker access
+  schedule: { every: { type: String, enum: ['daily', 'weekly'] }, nextAt: Date }, // scans the default branch by itself. Absent = off
   webhook: { secret: { type: String, select: false }, enabledAt: Date, lastEventAt: Date }, // the secret is encrypted
-}, { timestamps: true }).index({ workspace: 1, githubId: 1 }, { unique: true }));
+}, { timestamps: true }).index({ workspace: 1, githubId: 1 }, { unique: true }).index({ 'schedule.nextAt': 1 }, { sparse: true }).index({ githubId: 1 }));
 
 /**
  * passed / warning / failed are policy verdicts on a scan that really ran.
@@ -34,13 +35,13 @@ const stage = new Schema({
 }, { _id: false });
 
 export const Scan = model('Scan', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   repository: ref('Repository'),
   number: { type: Number, required: true },
   branch: text(255),
   commit: String,
   modules: { type: [{ type: String, enum: scanModules }], required: true, validate: (v: string[]) => v.length > 0 },
-  trigger: { type: String, enum: ['manual', 'push', 'pull_request', 'schedule'], required: true },
+  trigger: { type: String, enum: ['manual', 'push', 'pull_request', 'schedule', 'ci'], required: true },
   requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   status: { type: String, enum: scanStatuses, default: 'queued' },
   stages: [stage],
@@ -54,10 +55,11 @@ export const Scan = model('Scan', new Schema({
 }, { timestamps: true })
   .index({ workspace: 1, number: 1 }, { unique: true })
   .index({ workspace: 1, createdAt: -1 })
-  .index({ repository: 1, createdAt: -1 }));
+  .index({ repository: 1, createdAt: -1 })
+  .index({ organization: 1, createdAt: -1 }));
 
 export const Finding = model('Finding', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   repository: ref('Repository'),
   fingerprint: { type: String, required: true }, // same issue in a later scan = same fingerprint
   scanner: { type: String, enum: ['semgrep', 'bandit', 'gitleaks', 'trivy', 'trivy-image'], required: true },
@@ -66,6 +68,10 @@ export const Finding = model('Finding', new Schema({
   description: { type: String, default: '' },
   severity: { type: String, enum: severities, required: true },
   cve: String,
+  threat: { type: new Schema({ // what is known about attacks on this CVE, see services/threats.ts
+    exploited: { type: Boolean, required: true }, since: String, // on CISA's list of known exploited vulnerabilities, and since which day
+    epss: Number, // chance of attacks in the next 30 days, 0 to 1
+  }, { _id: false }), default: null },
   cwe: String,
   file: { type: String, required: true },
   branch: { type: String, required: true }, // branch it was last seen on
@@ -110,10 +116,11 @@ export const Finding = model('Finding', new Schema({
   .index({ repository: 1, fingerprint: 1 }, { unique: true })
   .index({ workspace: 1, status: 1, severity: 1 })
   .index({ lastScan: 1 })
+  .index({ cve: 1 }, { sparse: true })
   .index({ 'remediation.status': 1 }, { partialFilterExpression: { 'remediation.status': 'pending-approval' } }));
 
 export const Policy = model('Policy', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   name: text(100),
   description: text(500),
   category: { type: String, enum: ['threshold', 'gate', 'compliance'], required: true },
@@ -122,6 +129,7 @@ export const Policy = model('Policy', new Schema({
     maxCritical: { type: Number, min: 0 },
     maxHigh: { type: Number, min: 0 },
     failOnSecrets: Boolean,
+    failOnExploited: Boolean,
     maxAgeDays: { type: Number, min: 1 },
   },
 }, { timestamps: true }).index({ workspace: 1, name: 1 }, { unique: true }));

@@ -19,8 +19,8 @@ const keys = await vi.hoisted(async () => {
 
 import { createApp } from '../src/app.js';
 import { runScan } from '../src/jobs/scanJob.js';
-import { sendSummaries } from '../src/jobs/worker.js';
-import { AgentAction, Finding, GithubAccount, GithubOrganization, Membership, Notification, Pipeline, Repository, Scan, User } from '../src/models/index.js';
+import { sendSummaries } from '../src/jobs/schedule.js';
+import { AgentAction, Finding, GithubAccount, GithubOrganization, Membership, OrganizationMembership, Notification, Pipeline, Repository, Scan, User } from '../src/models/index.js';
 import type { RawFinding } from '../src/scanners/normalize.js';
 import { containerArgs } from '../src/scanners/run.js';
 import * as runner from '../src/scanners/run.js';
@@ -30,6 +30,7 @@ import * as mailer from '../src/services/mailer.js';
 import { advancePipelines } from '../src/services/pipelines.js';
 import { decrypt } from '../src/utils/crypto.js';
 import { useTestDb } from './db.js';
+import { runJobs } from './jobs.js';
 
 vi.mock('../src/scanners/tools.js', { spy: true });
 vi.mock('../src/scanners/run.js', { spy: true });
@@ -43,7 +44,7 @@ const A = 'a'.repeat(40);
 let gh: {
   repos: FakeRepo[]; installs: FakeInstall[]; owners: Record<string, number[]>; members: Record<string, number[]>;
   codes: Map<string, { user: number; challenge: string }>; access: Map<string, { user: number; until: number }>; refresh: Map<string, number>;
-  install: Map<string, { installation: number; repo: number }>; calls: { method: string; path: string; auth: string }[]; down: boolean; n: number; ttl: number;
+  install: Map<string, { installation: number; repo: number }>; calls: { method: string; path: string; auth: string }[]; down: boolean; slow: boolean; n: number; ttl: number;
 };
 const org = { id: 500, login: 'acme-inc', type: 'Organization' };
 const ann = { id: 100, login: 'ann', type: 'User' };
@@ -60,7 +61,7 @@ function resetGithub() {
       { id: 7002, account: org, repos: [10, 11], suspended_at: null, permissions: all, repository_selection: 'selected' },
     ],
     owners: { 'acme-inc': [100] }, members: { 'acme-inc': [100, 200] },
-    codes: new Map(), access: new Map(), refresh: new Map(), install: new Map(), calls: [], down: false, n: 0, ttl: 28800,
+    codes: new Map(), access: new Map(), refresh: new Map(), install: new Map(), calls: [], down: false, slow: false, n: 0, ttl: 28800,
   };
 }
 const issue = (user: number) => {
@@ -86,6 +87,7 @@ vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
       const user = gh.refresh.get(body.refresh_token);
       if (!user) return json({ error: 'bad_refresh_token' });
       gh.refresh.delete(body.refresh_token);
+      if (gh.slow) { setTimeout(forgetGithub, 50); await new Promise((r) => setTimeout(r, 400)); } // what one process knows, another does not
       for (const [t, v] of gh.access) if (v.user === user) gh.access.delete(t);
       return json(issue(user));
     }
@@ -164,8 +166,9 @@ async function register(): Promise<Person> {
 /** Registers somebody and moves them into the first person's workspace. */
 async function join(admin: Person, role: 'Admin' | 'Developer' | 'Viewer') {
   const p = await register();
-  const { workspace } = (await Membership.findOne({ user: admin.id }).lean())!;
-  await Membership.updateOne({ user: p.id }, { workspace, role });
+  const { workspace, organization } = (await Membership.findOne({ user: admin.id }).lean())!;
+  await Promise.all([Membership.deleteMany({ user: p.id }), OrganizationMembership.deleteMany({ user: p.id })]);
+  await Promise.all([Membership.create({ workspace, user: p.id, role }), OrganizationMembership.create({ organization, user: p.id, role: role === 'Viewer' ? 'Viewer' : 'Developer' })]);
   await mongoose.model('Session').updateMany({ user: p.id }, { workspace });
   return p;
 }
@@ -263,6 +266,14 @@ describe('GitHub accounts and organizations', () => {
       const answers = await Promise.all([1, 2, 3, 4].map(() => dev.get('/github/repositories?source=personal')));
       expect(answers.map((r) => r.status)).toEqual([200, 200, 200, 200]);
       expect(gh.n).toBe(before + 1);
+      // The API and a worker at the same moment: they share no memory, and GitHub accepts the refresh token once.
+      await GithubAccount.updateOne({ user: dev.id }, { expiresAt: new Date() });
+      gh.slow = true;
+      const first = dev.get('/github/repositories?source=personal').expect(200).then((r) => r);
+      await new Promise((r) => setTimeout(r, 150));
+      await Promise.all([first, dev.get('/github/repositories?source=personal').expect(200)]);
+      gh.slow = false;
+      expect(gh.n).toBe(before + 2);
       // A refresh token that GitHub does not accept ends the connection.
       gh.refresh.clear();
       await GithubAccount.updateOne({ user: dev.id }, { expiresAt: new Date() });
@@ -343,7 +354,7 @@ describe('GitHub accounts and organizations', () => {
 
     it('hides everything about them from admins', async () => {
       expect((await dev.get(`/scans/${scanId}`)).body.status).toBe('failed');
-      for (const p of ['/repositories', '/scans', '/findings', '/findings?q=secret', `/findings?repository=${id}`, `/scans?repository=${id}`, '/scans/export', '/dashboard', '/activity', '/activity?q=secret', '/activity/export', '/notifications', '/pipelines', '/agent/actions', '/github', '/reports', '/admin/overview']) {
+      for (const p of ['/repositories', '/scans', '/findings', '/findings?q=secret', `/findings?repository=${id}`, `/scans?repository=${id}`, '/scans/export', '/jobs', '/dashboard', '/activity', '/activity?q=secret', '/activity/export', '/notifications', '/pipelines', '/agent/actions', '/github', '/reports', '/admin/overview']) {
         const res = await admin.get(p).expect(200);
         expect(res.text, p).not.toMatch(/secret-notes/);
       }
@@ -382,7 +393,8 @@ describe('GitHub accounts and organizations', () => {
       expect(told.map(String)).toEqual([dev.id]);
       expect(new Set(vi.mocked(mailer.sendMail).mock.calls.map(([m]) => m.to))).toEqual(new Set([`g${n}@example.com`]));
       await dev.post('/reports', { format: 'CSV', repository: id }).expect(409);
-      const report = await dev.post('/reports', { format: 'CSV' }).expect(201);
+      const report = await dev.post('/reports', { format: 'CSV' }).expect(202);
+      await runJobs(toolDir);
       expect((await admin.get(`/reports/${report.body.id}/download`)).text).not.toContain('secret-notes');
       vi.mocked(mailer.sendMail).mockClear();
       await User.updateMany({ _id: { $in: [admin.id, dev.id] } }, { 'preferences.notify.digest': true });

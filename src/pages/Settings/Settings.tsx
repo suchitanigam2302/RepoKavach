@@ -4,6 +4,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { PageHeader, ConfirmDialog, Tabs } from '@/components/common/ui';
+import { mayOpen } from '@/components/layout/nav';
 import { Toggle, Select } from '@/components/common/controls';
 import { useAccount, useAuth, type Account } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -43,12 +44,12 @@ export default function Settings() {
 
   const saveProfile = async () => {
     const body = { ...profile, ...(emailChanged && { currentPassword }) };
-    if (await save('/me', body, 'Profile saved', 'Your account details have been updated.')) setCurrentPassword('');
+    if (await save('/me', body, 'Profile saved', 'Your account details have been updated.')) { setCurrentPassword(''); }
   };
 
   return (
     <div className="max-w-4xl">
-      <PageHeader breadcrumb={['Dashboard', 'Settings']} title="Settings" subtitle="Manage your profile, preferences and workspace security." />
+      <PageHeader breadcrumb={['Dashboard', 'Settings']} title="Settings" subtitle="Manage your profile, preferences and account security." />
 
       <div className="glass-panel overflow-hidden">
         <div className="px-5 pt-1">
@@ -58,7 +59,7 @@ export default function Settings() {
               { id: 'notifications', label: 'Notifications' },
               { id: 'security', label: 'Security' },
               { id: 'preferences', label: 'Preferences' },
-              { id: 'approvals', label: 'Approvals' },
+              ...(mayOpen.organization(user) ? [] : [{ id: 'approvals', label: 'Approvals' }]), // set in the organization panel, and to read here for the others
             ]}
             active={tab}
             onChange={setTab}
@@ -73,7 +74,7 @@ export default function Settings() {
               </div>
               <div>
                 <p className="text-sm font-semibold text-white">{user.name}</p>
-                <p className="text-xs text-slate-500">{user.title || user.role} · {user.workspace.name}</p>
+                <p className="text-xs text-slate-500">{user.title || user.role} · {user.organization.name} · {user.workspace.name}</p>
               </div>
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
@@ -89,6 +90,7 @@ export default function Settings() {
               <Labeled label="Language">
                 <Select value="en" onChange={() => {}} options={[{ value: 'en', label: 'English' }]} />
               </Labeled>
+              {user.pendingEmail && user.emailVerified && <p className="sm:col-span-2 text-xs text-yellow-400">Your address changes to {user.pendingEmail} once you open the link we sent there. Until then {user.email} stays in use.</p>}
               {emailChanged && (
                 <Labeled label="Current password (needed to change your email)">
                   <input type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="input-field" />

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { migrateOrganizations } from '../migrations/organizations.js';
 import { logger } from './logger.js';
 
 /** How often the driver checks the server. A closed connection is noticed at once, a server that hangs after two missed checks. */
@@ -45,8 +46,11 @@ export function dbStatus() {
 
 export async function connectDb(uri: string) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000, heartbeatFrequencyMS: HEARTBEAT_MS });
+  // Its successor allows jobs without a scan. Both cannot exist together.
+  await mongoose.connection.collection('jobs').dropIndex('scan_1').catch((err: { code?: number }) => { if (err.code !== 26 && err.code !== 27) throw err; }); // no such collection or index
   // Build indexes up front: several of them enforce uniqueness. Not init(), which remembers a failure for ever.
   await Promise.all(Object.values(mongoose.models).map((model) => model.createIndexes()));
+  await migrateOrganizations(); // before anything is served: records without an organization are invisible
   prepared = true;
   observe();
 }

@@ -71,7 +71,7 @@ export function ContainerImage({ repo, reload }: { repo: RepoDetails; reload: ()
           );
         }}</Loadable>
         <p className="text-xs text-slate-500 mt-4">
-          RepoKavach scans whatever this name means at the time of the scan, so build the image before you push. Docker has to be <Link to="/admin/integrations" className="text-blue-400 hover:underline">connected</Link>.
+          RepoKavach scans whatever this name means at the time of the scan, so build the image before you push. Docker has to be <Link to="/organization/integrations" className="text-blue-400 hover:underline">connected</Link>.
         </p>
       </Modal>
       <ConfirmDialog

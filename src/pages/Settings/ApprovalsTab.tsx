@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AlarmClock } from 'lucide-react';
 import { Toggle } from '@/components/common/controls';
 import { Loadable } from '@/components/common/data';
-import { useAccount } from '@/context/AuthContext';
+import { useManagesSecurity } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { ApprovalSettings } from '@/data/types';
 import { api } from '@/lib/api';
@@ -20,7 +20,7 @@ const fields = [
 ] as const;
 
 function Form({ initial }: { initial: ApprovalSettings }) {
-  const isAdmin = useAccount().role === 'Admin';
+  const mayManage = useManagesSecurity();
   const { toast } = useToast();
   const { busy, act } = useAction();
   const [form, setForm] = useState(initial);
@@ -28,7 +28,7 @@ function Form({ initial }: { initial: ApprovalSettings }) {
   const valid = hours.every((v) => Number.isInteger(v) && v >= 1 && v <= 720);
   const field = (key: Exclude<keyof ApprovalSettings, 'escalate'>, label: string, disabled = false) => (
     <Labeled key={key} label={`${label} (hours)`}>
-      <input type="number" min={1} max={720} aria-label={label} disabled={!isAdmin || disabled} value={form[key] || ''} onChange={(e) => setForm({ ...form, [key]: Number(e.target.value) })} className="input-field disabled:opacity-60" />
+      <input type="number" min={1} max={720} aria-label={label} disabled={!mayManage || disabled} value={form[key] || ''} onChange={(e) => setForm({ ...form, [key]: Number(e.target.value) })} className="input-field disabled:opacity-60" />
     </Labeled>
   );
   const save = () => act(async () => {
@@ -46,11 +46,11 @@ function Form({ initial }: { initial: ApprovalSettings }) {
           <p className="text-sm font-medium text-white">Escalate overdue approvals</p>
           <p className="text-xs text-slate-500">Fixes go to the next manager in the reporting line, then to the other admins. Pipelines go to the most senior admins.</p>
         </div>
-        <Toggle label="Escalate overdue approvals" disabled={!isAdmin} checked={form.escalate} onChange={(escalate) => setForm({ ...form, escalate })} />
+        <Toggle label="Escalate overdue approvals" disabled={!mayManage} checked={form.escalate} onChange={(escalate) => setForm({ ...form, escalate })} />
       </div>
       <div className="grid sm:grid-cols-2 gap-4">{field('escalationHours', 'Time at each level before the next', !form.escalate)}</div>
       {!valid && <p role="alert" className="text-xs text-red-400">Enter whole hours from 1 to 720.</p>}
-      {isAdmin ? <SaveRow onSave={save} disabled={busy || !valid} /> : <p className="text-xs text-slate-500">Only admins can change these settings.</p>}
+      {mayManage ? <SaveRow onSave={save} disabled={busy || !valid} /> : <p className="text-xs text-slate-500">Only admins can change these settings.</p>}
     </div>
   );
 }

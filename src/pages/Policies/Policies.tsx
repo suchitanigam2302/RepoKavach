@@ -3,7 +3,7 @@ import { Plus, ShieldCheck, Pencil, Trash2, Gauge, DoorOpen, ClipboardCheck } fr
 import { PageHeader, Modal, ConfirmDialog, EmptyState } from '@/components/common/ui';
 import { Select, Toggle } from '@/components/common/controls';
 import { Loadable } from '@/components/common/data';
-import { useAccount } from '@/context/AuthContext';
+import { useManagesSecurity } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Policy, PolicyConfig } from '@/data/types';
 import { api } from '@/lib/api';
@@ -12,22 +12,23 @@ import { useApi } from '@/lib/useApi';
 
 const categoryMeta: Record<Policy['category'], { label: string; icon: typeof Gauge; color: string }> = {
   threshold: { label: 'Severity Threshold', icon: Gauge, color: 'text-red-400 bg-red-500/10 border-red-500/20' },
-  gate: { label: 'Secrets Gate', icon: DoorOpen, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20' },
+  gate: { label: 'Gate', icon: DoorOpen, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20' },
   compliance: { label: 'Compliance', icon: ClipboardCheck, color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' },
 };
 
-const emptyForm = { name: '', description: '', category: 'threshold' as Policy['category'], maxCritical: '0', maxHigh: '', maxAgeDays: '90' };
+const emptyForm = { name: '', description: '', category: 'threshold' as Policy['category'], maxCritical: '0', maxHigh: '', maxAgeDays: '90', failOnSecrets: true, failOnExploited: false };
 
 const rules = (c: PolicyConfig) => [
   c.maxCritical !== undefined && `Max critical: ${c.maxCritical}`,
   c.maxHigh !== undefined && `Max high: ${c.maxHigh}`,
   c.failOnSecrets && 'No secrets allowed',
+  c.failOnExploited && 'No exploited vulnerabilities',
   c.maxAgeDays !== undefined && `Warn after ${c.maxAgeDays} days`,
 ].filter((v): v is string => Boolean(v));
 
 export default function Policies() {
   const state = useApi<Policy[]>('/policies');
-  const isAdmin = useAccount().role === 'Admin';
+  const mayManage = useManagesSecurity();
   const { busy, act } = useAction();
   const { toast } = useToast();
   const [editing, setEditing] = useState<Policy | null>(null);
@@ -38,14 +39,14 @@ export default function Policies() {
   const text = (v: number | undefined, fallback = '') => (v === undefined ? fallback : String(v));
   const openEdit = (p: Policy) => {
     setEditing(p);
-    setForm({ name: p.name, description: p.description, category: p.category, maxCritical: text(p.config.maxCritical), maxHigh: text(p.config.maxHigh), maxAgeDays: text(p.config.maxAgeDays, '90') });
+    setForm({ name: p.name, description: p.description, category: p.category, maxCritical: text(p.config.maxCritical), maxHigh: text(p.config.maxHigh), maxAgeDays: text(p.config.maxAgeDays, '90'), failOnSecrets: Boolean(p.config.failOnSecrets), failOnExploited: Boolean(p.config.failOnExploited) });
   };
 
   const config = (): PolicyConfig =>
-    form.category === 'gate' ? { failOnSecrets: true }
+    form.category === 'gate' ? { ...(form.failOnSecrets && { failOnSecrets: true }), ...(form.failOnExploited && { failOnExploited: true }) }
       : form.category === 'compliance' ? { maxAgeDays: Number(form.maxAgeDays) }
         : { ...(form.maxCritical !== '' && { maxCritical: Number(form.maxCritical) }), ...(form.maxHigh !== '' && { maxHigh: Number(form.maxHigh) }) };
-  const complete = form.name.trim() && form.description.trim() && (form.category !== 'threshold' || form.maxCritical !== '' || form.maxHigh !== '') && (form.category !== 'compliance' || Number(form.maxAgeDays) > 0);
+  const complete = form.name.trim() && form.description.trim() && (form.category !== 'threshold' || form.maxCritical !== '' || form.maxHigh !== '') && (form.category !== 'gate' || form.failOnSecrets || form.failOnExploited) && (form.category !== 'compliance' || Number(form.maxAgeDays) > 0);
 
   const save = () => act(async () => {
     const body = { name: form.name, description: form.description, category: form.category, config: config() };
@@ -67,7 +68,7 @@ export default function Policies() {
         breadcrumb={['Dashboard', 'Policies']}
         title="Security Policies"
         subtitle="Define the rules that decide whether a scan passes, warns or fails."
-        actions={isAdmin &&
+        actions={mayManage &&
           <button className="btn-primary" onClick={() => { setAddOpen(true); setForm(emptyForm); }}>
             <Plus className="w-4 h-4" /> Add Policy
           </button>
@@ -85,7 +86,7 @@ export default function Policies() {
                 <div className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${cm.color}`}>
                   <Icon className="w-5 h-5" />
                 </div>
-                <Toggle label={`${p.name} enabled`} checked={p.enabled} disabled={!isAdmin || busy} onChange={() => toggle(p)} />
+                <Toggle label={`${p.name} enabled`} checked={p.enabled} disabled={!mayManage || busy} onChange={() => toggle(p)} />
               </div>
               <h3 className="text-sm font-semibold text-white">{p.name}</h3>
               <p className="text-xs text-slate-400 mt-1.5 leading-relaxed flex-1">{p.description}</p>
@@ -97,7 +98,7 @@ export default function Policies() {
                 ))}
               </div>
 
-              {isAdmin && <div className="flex items-center justify-end gap-1 mt-4 pt-3 border-t border-white/[0.05]">
+              {mayManage && <div className="flex items-center justify-end gap-1 mt-4 pt-3 border-t border-white/[0.05]">
                 <button onClick={() => openEdit(p)} className="p-2 rounded-lg text-slate-500 hover:text-blue-400 hover:bg-blue-500/10 transition-colors" aria-label="Edit policy">
                   <Pencil className="w-4 h-4" />
                 </button>
@@ -152,7 +153,7 @@ export default function Policies() {
               onChange={(v) => setForm({ ...form, category: v as Policy['category'] })}
               options={[
                 { value: 'threshold', label: 'Severity Threshold' },
-                { value: 'gate', label: 'Secrets Gate: fail on any secret' },
+                { value: 'gate', label: 'Gate: fail on certain findings' },
                 { value: 'compliance', label: 'Compliance: warn on old advisories' },
               ]}
             />
@@ -173,6 +174,11 @@ export default function Policies() {
               <p className="text-xs text-slate-500 mt-1.5">Leave a field empty to set no limit.</p>
             </div>
           )}
+          {form.category === 'gate' && ([['failOnSecrets', 'Fail on any secret in the code'], ['failOnExploited', 'Fail on any vulnerability that is known to be exploited (CISA list)']] as const).map(([key, label]) => (
+            <label key={key} className="flex items-center gap-3 text-sm text-slate-300">
+              <Toggle label={label} checked={form[key]} onChange={(on) => setForm({ ...form, [key]: on })} /> {label}
+            </label>
+          ))}
           {form.category === 'compliance' && (
             <div>
               <label className="block text-xs font-medium text-slate-400 mb-1.5">Warn when an advisory has been public for more than (days)</label>

@@ -1,111 +1,72 @@
+import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import type { Types } from 'mongoose';
+import { DelayedError, Worker } from 'bullmq';
 import { isDbReady } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
-import { Job, Membership, Scan, User } from '../models/index.js';
-import { remindClosures } from '../services/closures.js';
-import { sendMail } from '../services/mailer.js';
-import { advancePipelines, remindPipelines } from '../services/pipelines.js';
-import { workspaceStats } from '../services/stats.js';
-import { hiddenFrom } from '../services/visibility.js';
-import { runScan } from './scanJob.js';
+import { connectRedis, queuePrefix } from '../config/redis.js';
+import { WorkerState } from '../models/index.js';
+import { closeQueues, openQueues } from '../services/jobs.js';
+import { runJob } from './runJob.js';
+import { Interrupted, removeLeftovers } from './scanJob.js';
+import { startSchedule } from './schedule.js';
+import { checkScanners } from './workerState.js';
 
-const LOCK_MS = 60_000;
-const MAX_ATTEMPTS = 2;
+/** Scans need about 2 GB of memory each. For more at the same time, start more workers. */
+const CONCURRENCY = { scans: 1, reports: 2 };
 
-/** What this process's worker is doing, for the admin panel. */
-const state = { seenAt: 0, ready: false, busy: false, failing: false };
-export type WorkerStatus = 'stopped' | 'no-scanners' | 'failing' | 'busy' | 'idle';
-export function workerStatus(now = Date.now()): WorkerStatus {
-  if (now - state.seenAt > LOCK_MS) return 'stopped';
-  return !state.ready ? 'no-scanners' : state.failing ? 'failing' : state.busy ? 'busy' : 'idle';
-}
+/** Runs the jobs of the queues in WORKER_QUEUES, and the schedule. Returns a function that stops it and hands running jobs back. */
+export async function startWorker(): Promise<() => Promise<void>> {
+  const id = `${os.hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  const toolDir = env.SCANNER_DIR && path.resolve(env.SCANNER_DIR);
+  const hasTools = Boolean(toolDir) && (await access(toolDir).then(() => true, () => false));
+  const stop = new AbortController();
+  const state = { busy: 0, failing: false };
 
-/** Takes the oldest waiting job, or one whose worker stopped responding. */
-async function claimJob() {
-  const now = new Date();
-  return Job.findOneAndUpdate(
-    { $or: [{ status: 'queued' }, { status: 'running', lockedUntil: { $lt: now } }] },
-    { $set: { status: 'running', lockedUntil: new Date(now.getTime() + LOCK_MS) }, $inc: { attempts: 1 } },
-    { sort: { createdAt: 1 }, returnDocument: 'after' },
-  );
-}
-
-async function work(job: { _id: Types.ObjectId; scan: Types.ObjectId; attempts: number }, toolDir: string) {
-  if (job.attempts > MAX_ATTEMPTS) {
-    await Scan.updateOne({ _id: job.scan, status: { $in: ['queued', 'running'] } }, { status: 'error', error: 'The scan was interrupted twice.', finishedAt: new Date() });
-    await Job.updateOne({ _id: job._id }, { status: 'failed' });
-    return;
-  }
-  const abort = new AbortController();
-  state.busy = true;
-  const heartbeat = setInterval(async () => {
-    state.seenAt = Date.now();
+  if (hasTools) await removeLeftovers(toolDir);
+  const queues = env.WORKER_QUEUES.filter((q) => q !== 'scans' || hasTools);
+  if (env.WORKER_QUEUES.includes('scans') && !hasTools) logger.warn('SCANNER_DIR is not set or missing. Scans will stay queued.');
+  if (!env.REDIS_URL) logger.warn('REDIS_URL is empty. Background jobs will stay queued.');
+  openQueues();
+  const connection = env.REDIS_URL ? connectRedis() : null;
+  const workers = !connection ? [] : queues.map((name) => new Worker(name, async (job, token) => {
+    state.busy++;
     try {
-      await Job.updateOne({ _id: job._id }, { lockedUntil: new Date(Date.now() + LOCK_MS) });
-      const scan = await Scan.findById(job.scan).select('status').lean();
-      if (!scan || scan.status === 'cancelled') abort.abort(new Error('Cancelled'));
-    } catch (err) { logger.error({ err }, 'Worker heartbeat failed'); }
-  }, 2000);
-  try {
-    await runScan(job.scan, toolDir, abort.signal);
-    await Job.updateOne({ _id: job._id }, { status: 'done' });
-  } finally {
-    clearInterval(heartbeat);
-    state.busy = false;
-  }
-}
+      const outcome = await runJob(job.id!, { toolDir, stop: stop.signal });
+      if (outcome.state === 'retry') throw new Error(outcome.error); // BullMQ waits and runs it again
+      if (outcome.state === 'finished') return;
+    } finally { state.busy--; }
+    await job.moveToDelayed(Date.now() + 5000, token);
+    throw new DelayedError(); // tells BullMQ that it was moved, not that it failed
+  }, {
+    connection, prefix: queuePrefix, concurrency: CONCURRENCY[name], lockDuration: 30_000, stalledInterval: 15_000, maxStalledCount: 10, // attempts are counted in runJob
+    removeOnComplete: { count: 0 }, removeOnFail: { count: 0 },
+  }).on('error', (err) => logger.debug({ err }, 'Queue error'))); // connection problems are reported by connectRedis
 
-/** Daily (from 09:00 UTC) and weekly (Mondays) summary emails, for people who asked for them. */
-export async function sendSummaries(now = new Date()) {
-  if (now.getUTCHours() < 9) return;
-  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const kinds = [
-    { pref: 'digest', field: 'lastDigestAt', days: 1, title: 'Daily digest', due: true },
-    { pref: 'weekly', field: 'lastWeeklyAt', days: 7, title: 'Weekly posture report', due: now.getUTCDay() === 1 },
-  ];
-  for (const k of kinds.filter((kind) => kind.due)) {
-    for (;;) {
-      const path = `preferences.${k.field}`;
-      // Marking first means two servers cannot both send it.
-      const user = await User.findOneAndUpdate({ [`preferences.notify.${k.pref}`]: true, $or: [{ [path]: null }, { [path]: { $lt: today } }] }, { $set: { [path]: now } });
-      if (!user) break;
-      const member = await Membership.findOne({ user: user._id });
-      if (!member) continue;
-      const s = await workspaceStats({ workspace: member.workspace, hidden: await hiddenFrom(member.workspace, user._id) }, k.days);
-      await sendMail({ to: user.email, subject: `RepoKavach: ${k.title}`, text: `Security score: ${s.score ?? 'no scans yet'}\nScans in this period: ${s.scans.recent}\nOpen findings: ${s.findings.open} (${s.findings.severities.critical} critical, ${s.findings.severities.high} high)\nResolved in this period: ${s.findings.resolved}\n${env.APP_URL}` });
-    }
-  }
-}
-
-/** Runs scans one at a time in the background. Returns a function that stops it. */
-export function startWorker(): () => void {
-  let running = true;
-  const loop = async () => {
-    const toolDir = env.SCANNER_DIR && path.resolve(env.SCANNER_DIR);
-    const ready = toolDir && (await access(toolDir).then(() => true, () => false));
-    state.ready = Boolean(ready);
-    if (!ready) logger.warn('SCANNER_DIR is not set or missing. Scans will stay queued.');
-    else logger.info('Scan worker ready');
-    let nextSummary = 0;
-    let nextReminders = 0;
-    while (running) {
-      state.seenAt = Date.now();
-      if (!isDbReady()) { await new Promise((r) => setTimeout(r, 1500)); continue; } // goes on once it is back
-      try {
-        if (Date.now() > nextSummary) { nextSummary = Date.now() + 10 * 60_000; await sendSummaries(); }
-        await advancePipelines();
-        if (Date.now() > nextReminders) { nextReminders = Date.now() + 60_000; await remindClosures(); await remindPipelines(); }
-        const job = ready ? await claimJob() : null;
-        if (job) await work(job, toolDir as string);
-        state.failing = false;
-        if (job) continue;
-      } catch (err) { state.failing = true; logger.error({ err }, 'Worker error'); }
-      await new Promise((r) => setTimeout(r, 1500));
-    }
+  const stopSchedule = startSchedule(id, (failed) => { state.failing = failed; });
+  let scanners: Awaited<ReturnType<typeof checkScanners>> | undefined;
+  let checkedAt = 0;
+  const beat = async () => {
+    if (!isDbReady()) return;
+    if (env.WORKER_QUEUES.includes('scans') && Date.now() - checkedAt > 60_000) { checkedAt = Date.now(); scanners = await checkScanners(); }
+    if (stop.signal.aborted) return;
+    await WorkerState.updateOne({ _id: id }, { $set: { queues, busy: state.busy, failing: state.failing, scansReady: queues.includes('scans'), seenAt: new Date(), ...(scanners && { scanners }) } }, { upsert: true });
   };
-  void loop();
-  return () => { running = false; state.seenAt = 0; };
+  let beating = Promise.resolve();
+  const report = () => { beating = beating.then(beat).catch((err) => logger.warn({ err }, 'Could not record the state of the worker')); };
+  report();
+  const timer = setInterval(report, 5000);
+  logger.info({ queues }, 'Worker ready');
+
+  return async () => {
+    clearInterval(timer);
+    stop.abort(new Interrupted('The worker is stopping'));
+    await Promise.all([...workers.map((w) => w.close()), stopSchedule(), beating]);
+    connection?.disconnect();
+    await closeQueues();
+    if (isDbReady()) await WorkerState.deleteOne({ _id: id }).catch(() => {});
+  };
 }
+

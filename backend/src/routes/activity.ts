@@ -18,8 +18,8 @@ const filters = pagination.extend({
   event: z.enum(securityEvents).optional(),
   outcome: z.enum(['success', 'failure']).optional(),
 });
-/** Security events show addresses and failed sign-ins of colleagues, so only admins get them. */
-const visible = (req: Request) => ({ workspace: req.auth!.workspace, ...(req.auth!.role !== 'Admin' && { type: { $ne: 'security' as const } }) });
+/** Security events show addresses and failed sign-ins of colleagues, so only admins and people with the security permission get them. */
+const visible = (req: Request) => ({ workspace: req.auth!.workspace, ...(req.auth!.role !== 'Admin' && !req.auth!.permissions.includes('security') && { type: { $ne: 'security' as const } }) });
 const where = (req: Request, f: z.output<typeof filters>) => ({
   $and: [visible(req)], ...(f.type && { type: f.type }), ...(f.event && { event: f.event }), ...(f.outcome && { outcome: f.outcome }),
   ...(f.q && { $or: [{ actorName: contains(f.q) }, { action: contains(f.q) }, { target: contains(f.q) }, { ip: contains(f.q) }] }),
@@ -44,4 +44,4 @@ activity.get('/export', async (req, res) => {
 });
 
 /** There is no way to change or delete entries. This checks that nobody did so directly in the database. */
-activity.get('/verify', requireRole('Admin'), limitByUser(env.NODE_ENV === 'test' ? 1000 : 20), async (req, res) => { res.json(await verifyActivity(req.auth!.workspace)); });
+activity.get('/verify', requireRole('Admin', 'security'), limitByUser(env.NODE_ENV === 'test' ? 1000 : 20), async (req, res) => { res.json(await verifyActivity(req.auth!.workspace)); });

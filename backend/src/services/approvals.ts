@@ -2,7 +2,7 @@ import type { InferSchemaType, Types } from 'mongoose';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { ApprovalReminder, Membership, Notification, User, Workspace } from '../models/index.js';
-import type { approvalSettings, deadlineSchema } from '../models/shared.js';
+import { isActive, type approvalSettings, type deadlineSchema } from '../models/shared.js';
 import { logActivity } from './activity.js';
 import { alertIntegrations } from './integrations.js';
 import { sendMail } from './mailer.js';
@@ -57,8 +57,8 @@ export async function sendReminder(r: {
   workspace: Types.ObjectId; repository: Types.ObjectId; subject: { finding: Types.ObjectId } | { pipeline: Types.ObjectId };
   step: Step; first: boolean; level: string; users: Types.ObjectId[]; dueAt: Date; what: string; link: string; type: 'vulnerability' | 'scan';
 }) {
-  // Only current members: somebody who left must not receive details any more.
-  const members = await Membership.find({ workspace: r.workspace, user: { $in: r.users } }).select('user').lean();
+  // Only current members: somebody who left or was deactivated must not receive details any more.
+  const members = await Membership.find({ workspace: r.workspace, user: { $in: r.users }, ...isActive }).select('user').lean();
   const users = await User.find({ _id: { $in: members.map((m) => m.user) } }).lean();
   if (!users.length) return; // nobody can decide yet; the app says so on the finding
   const what = r.what.slice(0, 850);

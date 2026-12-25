@@ -1,4 +1,4 @@
-# Local development services. Both listen on this computer only.
+# Local development services. They listen on this computer only.
 services:
   mongo:
     image: mongo:8.0
@@ -8,9 +8,16 @@ services:
       MONGO_INITDB_ROOT_USERNAME: osec
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD in .env}
     volumes: ["osec-mongo:/data/db"]
+  redis: # wakes the workers. Jobs themselves are stored in MongoDB
+    image: redis:8-alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:6379:6379"]
+    command: [redis-server, --appendonly, "yes", --maxmemory-policy, noeviction]
+    volumes: ["osec-redis:/data"]
   mailpit: # catches outgoing email; read it at http://localhost:8025
     image: axllent/mailpit:v1.27
     restart: unless-stopped
     ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
 volumes:
   osec-mongo:
+  osec-redis:

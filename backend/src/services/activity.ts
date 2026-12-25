@@ -1,10 +1,11 @@
 import type { Request } from 'express';
 import type { InferSchemaType, Types } from 'mongoose';
 import { logger } from '../config/logger.js';
-import { Activity, Membership, User, Workspace } from '../models/index.js';
+import { Activity, User, Workspace } from '../models/index.js';
 import type { securityEvents } from '../models/shared.js';
+import { acrossOrganizations, organizationOf } from '../models/tenant.js';
 import { seal } from '../utils/crypto.js';
-import { isDuplicate } from './accounts.js';
+import { isDuplicate, lastMembership } from './accounts.js';
 
 type ActivityDoc = InferSchemaType<typeof Activity.schema>;
 type Entry = Pick<ActivityDoc, 'type' | 'action' | 'target'> & Partial<Pick<ActivityDoc, 'event' | 'outcome' | 'ip'>>;
@@ -53,13 +54,13 @@ export async function logActivity(workspace: Types.ObjectId, actor: Types.Object
 }
 
 /**
- * Records a sign-in or another security event of an account, in the workspace it belongs to. Never throws: what it records has already happened.
+ * Records a sign-in or another security event of an account, in the given workspace, or else in the one that person used last. Never throws: what it records has already happened.
  * Do not wait for it where the time taken would reveal whether an account exists.
  */
 export async function logSecurity(req: Request, user: Types.ObjectId | null | undefined, event: SecurityEvent, outcome: 'success' | 'failure', action: string, target: string, workspace?: Types.ObjectId) {
   const ip = req.ip?.replace(/^::ffff:/, ''); // read now: it is gone once the connection closes
   try {
-    const place = workspace ?? (user && (await Membership.findOne({ user }).lean())?.workspace);
+    const place = workspace ?? (user && (await lastMembership(user))?.workspace);
     // Nobody's workspace, so no customer may see it. The typed address is left out: people enter passwords there by mistake.
     if (!user || !place) { logger.warn({ event, outcome, ip }, 'Security event without a workspace'); return; }
     await logActivity(place, user, { type: 'security', event, outcome, ip, action, target });
@@ -68,16 +69,22 @@ export async function logSecurity(req: Request, user: Types.ObjectId | null | un
   }
 }
 
-/** Compares every entry with its signature, and looks for missing numbers. Reports the first problem. */
-export async function verifyActivity(workspace: Types.ObjectId) {
+/**
+ * Compares every entry with its signature, and looks for missing numbers. Reports the first problem.
+ * It looks past the limit to one organization, so that an entry that was given another one is found instead of hidden.
+ */
+export const verifyActivity = (workspace: Types.ObjectId) => acrossOrganizations(() => verify(workspace));
+
+async function verify(workspace: Types.ObjectId) {
   const expected = (await Workspace.findById(workspace).select('activityCount').lean())?.activityCount ?? 0; // read first: entries may be added meanwhile
+  const organization = await organizationOf(workspace);
   let checked = 0;
   let first: Date | undefined;
   const result = async (problem: string | null) => ({ intact: !problem, problem, checked, unprotected: await Activity.countDocuments({ workspace, seq: { $not: { $gt: 0 } } }) });
   const missing = (from: number, to: number) => result(to > from ? `Entries ${from} to ${to} are missing.` : `Entry ${from} is missing.`);
   for await (const a of Activity.find({ workspace, seq: { $gt: 0 } }).sort({ seq: 1 }).lean().cursor()) {
     if (a.seq !== checked + 1) return missing(checked + 1, (a.seq ?? 0) - 1);
-    if (a.seal !== sealOf(a)) return result(`Entry ${a.seq} was changed after it was recorded.`);
+    if (a.seal !== sealOf(a) || !a.organization?.equals(organization)) return result(`Entry ${a.seq} was changed after it was recorded.`);
     first ??= a.createdAt;
     checked++;
   }

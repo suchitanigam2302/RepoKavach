@@ -1,15 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, FileSpreadsheet, ShieldCheck, FolderGit2 } from 'lucide-react';
-import { PageHeader, EmptyState } from '@/components/common/ui';
+import { PageHeader, EmptyState, Spinner, StatusBadge } from '@/components/common/ui';
 import { SearchInput, Select, Collapsible } from '@/components/common/controls';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { Loadable } from '@/components/common/data';
 import { useAccount, useCanEdit } from '@/context/AuthContext';
 import { useRepos } from '@/context/DataContext';
 import { useToast } from '@/context/ToastContext';
-import { severityMeta } from '@/data/status';
+import { severityMeta, statusMeta } from '@/data/status';
 import type { DashboardStats, ReportSummary } from '@/data/types';
-import { api, download } from '@/lib/api';
+import { api, download, errorMessage } from '@/lib/api';
 import { formatDate, scoreColor } from '@/lib/format';
 import { useAction } from '@/lib/useAction';
 import { useApi } from '@/lib/useApi';
@@ -24,20 +24,32 @@ export default function Reports() {
   const [query, setQuery] = useState('');
   const [format, setFormat] = useState('all');
   const repos = useRepos().data ?? [];
-  const history = useApi<ReportSummary[]>('/reports');
+  const history = useApi<ReportSummary[]>('/reports', (d) => (d.some((r) => r.status === 'queued' || r.status === 'running') ? 1500 : null));
   const stats = useApi<DashboardStats>(`/dashboard?days=${DAYS}`).data;
   const scanned = repos.filter((r) => r.score !== null);
   const repoStats = scanned.slice(0, 6).map((r) => ({ name: r.name, score: r.score, findings: r.openIssues }));
   const [now] = useState(() => new Date());
   const from = new Date(now.getTime() - DAYS * 86_400_000).toISOString();
 
-  /** Builds a new report from current data, keeps it in the history and downloads it. */
+  /** Asked for on this page, and downloaded as soon as a worker has made them. */
+  const wanted = useRef(new Set<string>());
   const create = (fmt: 'PDF' | 'CSV', repository?: string) => act(async () => {
-    const { data } = await api.post<{ id: string }>('/reports', { format: fmt, repository, days: DAYS }, { timeout: 120_000 });
-    await download(`/reports/${data.id}/download`);
-    toast('success', `${fmt} report ready`, 'It was downloaded and saved in Report History.');
+    const { data } = await api.post<{ id: string }>('/reports', { format: fmt, repository, days: DAYS });
+    wanted.current.add(data.id);
+    toast('info', `Creating the ${fmt} report`, 'It downloads by itself when it is ready. You can also find it in Report History.');
     await history.reload();
   });
+  useEffect(() => {
+    for (const r of history.data ?? []) {
+      if (!wanted.current.has(r.id) || (r.status !== 'ready' && r.status !== 'failed')) continue;
+      wanted.current.delete(r.id);
+      if (r.status === 'failed') toast('error', `The ${r.format} report could not be created`, r.error ?? '');
+      else download(`/reports/${r.id}/download`).then(
+        () => toast('success', `${r.format} report ready`, 'It was downloaded and saved in Report History.'),
+        (err) => toast('error', 'The report could not be downloaded', errorMessage(err)),
+      );
+    }
+  }, [history.data, toast]);
 
   return (
     <div>
@@ -190,14 +202,20 @@ export default function Reports() {
                       </span>
                     </td>
                     <td className="table-cell text-xs text-slate-400">{formatDate(r.periodStart, timezone, false)} – {formatDate(r.periodEnd, timezone, false)}</td>
-                    <td className="table-cell text-xs text-slate-400">{r.repos} / {r.scans}</td>
+                    <td className="table-cell text-xs text-slate-400">{r.status === 'ready' ? `${r.repos} / ${r.scans}` : '—'}</td>
                     <td className="table-cell font-semibold"><span className={scoreColor(r.score)}>{r.score ?? '—'}</span></td>
-                    <td className="table-cell font-semibold text-red-400">{r.critical}</td>
+                    <td className="table-cell font-semibold text-red-400">{r.status === 'ready' ? r.critical : '—'}</td>
                     <td className="table-cell text-xs text-slate-400">{formatDate(r.createdAt, timezone)}</td>
                     <td className="table-cell">
-                      <button disabled={busy} onClick={() => act(() => download(`/reports/${r.id}/download`))} className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300">
-                        <Download className="w-3.5 h-3.5" /> Download
-                      </button>
+                      {r.status === 'ready' ? (
+                        <button disabled={busy} onClick={() => act(() => download(`/reports/${r.id}/download`))} className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300">
+                          <Download className="w-3.5 h-3.5" /> Download
+                        </button>
+                      ) : r.status === 'failed' ? (
+                        <span title={r.error ?? undefined}><StatusBadge meta={statusMeta.failed} /></span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-slate-400"><Spinner className="w-3.5 h-3.5" /> {r.status === 'running' ? 'Being made' : 'Waiting'}</span>
+                      )}
                     </td>
                   </tr>
                 ))}

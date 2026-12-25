@@ -1,6 +1,8 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { panelAt } from '@/components/layout/nav';
 import { X, Loader2 } from 'lucide-react';
 
 export function PageHeader({
@@ -11,7 +13,7 @@ export function PageHeader({
   actions?: ReactNode;
   breadcrumb?: string[];
 }) {
-  const admin = useLocation().pathname.startsWith('/admin/');
+  const panel = panelAt(useLocation().pathname); // the first crumb is where the page is open, because some pages exist in two panels
   return (
     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
       <div>
@@ -20,7 +22,7 @@ export function PageHeader({
             {breadcrumb.map((crumb, i) => (
               <span key={i} className="flex items-center gap-1.5">
                 {i > 0 && <span className="text-slate-600">/</span>}
-                <span className={i === breadcrumb.length - 1 ? 'text-slate-400' : ''}>{i === 0 && admin ? 'Admin Panel' : crumb}</span>
+                <span className={i === breadcrumb.length - 1 ? 'text-slate-400' : ''}>{i === 0 ? panel.name : crumb}</span>
               </span>
             ))}
           </p>
@@ -103,7 +105,8 @@ export function Modal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
   if (!open) return null;
-  return (
+  // At the end of the page: inside a blurred panel it would be cut off at the panel's edge.
+  return createPortal(
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
       <motion.div
@@ -124,7 +127,8 @@ export function Modal({
         {children}
         {footer && <div className="flex justify-end gap-3 mt-6">{footer}</div>}
       </motion.div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

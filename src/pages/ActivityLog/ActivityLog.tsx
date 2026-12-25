@@ -4,7 +4,7 @@ import { ActivityList } from '@/components/common/ActivityList';
 import { PageHeader, EmptyState, Tabs } from '@/components/common/ui';
 import { SearchInput, Select } from '@/components/common/controls';
 import { Loadable, Pager } from '@/components/common/data';
-import { useAccount } from '@/context/AuthContext';
+import { useManagesSecurity } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { ActivityCheck, ActivityEntry, ActivityType, Page, SecurityEvent } from '@/data/types';
 import { api, download } from '@/lib/api';
@@ -15,7 +15,7 @@ const LIMIT = 25;
 const eventLabels: Record<SecurityEvent, string> = {
   'sign-in': 'Sign-ins', 'sign-in-blocked': 'Blocked sign-ins', 'sign-out': 'Sign-outs', 'session-replay': 'Reused sessions', 'password-change': 'Password changes',
   'password-reset-request': 'Password reset requests', 'password-reset': 'Password resets', 'two-factor-enable': 'Two-factor turned on', 'two-factor-disable': 'Two-factor turned off',
-  'recovery-code': 'Recovery codes used', 'email-change': 'Email changes',
+  'recovery-code': 'Recovery codes used', 'email-change': 'Email changes', 'email-verify': 'Email confirmations', 'data-export': 'Data exports', 'account-delete': 'Account deletions', 'organization-delete': 'Organization deletions',
 };
 
 export default function ActivityLog() {
@@ -23,7 +23,7 @@ export default function ActivityLog() {
   const [tab, setTab] = useState('all');
   const [event, setEvent] = useState('all');
   const [outcome, setOutcome] = useState('all');
-  const isAdmin = useAccount().role === 'Admin'; // others do not receive security events
+  const mayManage = useManagesSecurity(); // others do not receive security events
   const { toast } = useToast();
 
   const [page, setPage] = useState(1);
@@ -48,7 +48,7 @@ export default function ActivityLog() {
         title="Activity Log"
         subtitle="A chronological trail of scans, repository changes, reports and policy edits."
         actions={<>
-          {isAdmin && <button className="btn-secondary" disabled={busy} onClick={verify}><ShieldCheck className="w-4 h-4" /> Check Integrity</button>}
+          {mayManage && <button className="btn-secondary" disabled={busy} onClick={verify}><ShieldCheck className="w-4 h-4" /> Check Integrity</button>}
           <button className="btn-secondary" disabled={busy} onClick={() => act(() => download(`/activity/export${toQuery(filters)}`))}>
             <Download className="w-4 h-4" /> Export Log
           </button>
@@ -67,7 +67,7 @@ export default function ActivityLog() {
               { id: 'team', label: 'Team', count: typeCounts.team ?? 0 },
               { id: 'vulnerability', label: 'Findings', count: typeCounts.vulnerability ?? 0 },
               { id: 'integration', label: 'Integrations', count: typeCounts.integration ?? 0 },
-              ...(isAdmin ? [{ id: 'security', label: 'Security', count: typeCounts.security ?? 0 }] : []),
+              ...(mayManage ? [{ id: 'security', label: 'Security', count: typeCounts.security ?? 0 }] : []),
             ]}
             active={tab}
             onChange={filter(setTab)}

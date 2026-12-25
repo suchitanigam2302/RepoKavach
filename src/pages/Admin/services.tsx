@@ -1,12 +1,12 @@
-import { Bot, Container, Database, Github, Mail, ServerCog } from 'lucide-react';
+import { Bot, Container, Database, Flame, Github, ListOrdered, Mail, ServerCog } from 'lucide-react';
 import { StatusBadge } from '@/components/common/ui';
 import { healthMeta } from '@/data/status';
 import type { PlatformHealth } from '@/data/types';
 import { seconds, secondsSince, useConnection, type Connection } from '@/lib/connection';
 
-const icons = { database: Database, worker: ServerCog, scanners: Container, email: Mail, github: Github, gemini: Bot };
+const icons = { database: Database, queue: ListOrdered, worker: ServerCog, scanners: Container, email: Mail, github: Github, threats: Flame, gemini: Bot };
 
-const names = { database: 'MongoDB', worker: 'Scan worker', scanners: 'Scanners', email: 'Email', github: 'GitHub', gemini: 'Gemini' };
+const names = { database: 'MongoDB', queue: 'Job queue', worker: 'Workers', scanners: 'Scanners', email: 'Email', github: 'GitHub', threats: 'Attack lists', gemini: 'Gemini' };
 
 /** What is known during an outage. Earlier results are not shown: they may no longer be true. */
 function outageChecks({ state, since }: Connection): PlatformHealth['checks'] {

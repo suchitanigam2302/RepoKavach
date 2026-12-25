@@ -11,7 +11,7 @@ import { objectId, parse } from '../utils/validate.js';
 
 export const policies = Router();
 policies.use(requireAuth);
-const admin = requireRole('Admin');
+const admin = requireRole('Admin', 'security');
 const params = z.object({ id: objectId });
 const limit = z.number().int('Enter a whole number').min(0, 'Enter 0 or more').max(100_000, 'Enter at most 100000'); // not coerced: an empty value would become 0
 const text = { name: z.string().trim().min(1).max(100), description: z.string().trim().min(1).max(500) };
@@ -19,7 +19,7 @@ const text = { name: z.string().trim().min(1).max(100), description: z.string().
 /** Each kind of policy must contain at least one rule RepoKavach can really check. */
 const definition = z.discriminatedUnion('category', [
   z.object({ ...text, category: z.literal('threshold'), config: z.object({ maxCritical: limit.optional(), maxHigh: limit.optional() }).refine((c) => c.maxCritical !== undefined || c.maxHigh !== undefined, 'Set at least one limit') }),
-  z.object({ ...text, category: z.literal('gate'), config: z.object({ failOnSecrets: z.literal(true) }) }),
+  z.object({ ...text, category: z.literal('gate'), config: z.object({ failOnSecrets: z.literal(true).optional(), failOnExploited: z.literal(true).optional() }).refine((c) => c.failOnSecrets || c.failOnExploited, 'Choose at least one rule') }),
   z.object({ ...text, category: z.literal('compliance'), config: z.object({ maxAgeDays: limit.min(1, 'Enter at least 1 day') }) }),
 ]);
 

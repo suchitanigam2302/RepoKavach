@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, ChevronDown, Gauge, Search, Menu, LogOut, Settings, UserCircle, CheckCheck, X, ScanSearch, Bug, XCircle, Info } from 'lucide-react';
+import { ArrowRightLeft, Bell, ChevronDown, Search, Menu, LogOut, Settings, UserCircle, CheckCheck, X, ScanSearch, Bug, XCircle, Info } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useAccount, useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -8,7 +8,7 @@ import { errorMessage } from '@/lib/api';
 import { initialsOf, timeAgo } from '@/lib/format';
 import { useRepos } from '@/context/DataContext';
 import { useNotifications } from '@/context/NotificationContext';
-import { adminItems, inAdminPanel, navItems } from './nav';
+import { isCurrent, itemsFor, panelAt, panelsFor } from './nav';
 import type { AppNotification } from '@/data/types';
 
 export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
@@ -23,8 +23,8 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   const location = useLocation();
-  const adminPanel = inAdminPanel(location.pathname);
-  const current = (adminPanel ? adminItems : navItems).find((n) => n.to === location.pathname);
+  const panel = panelAt(location.pathname);
+  const current = itemsFor(panel, user).find((n) => isCurrent(panel, n, location.pathname));
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -43,7 +43,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
       </button>
 
       <p className="hidden md:block text-sm text-slate-400">
-        {current ? <><span className="text-slate-600">{adminPanel ? 'Admin Panel' : 'Dashboard'} / </span><span className="text-white font-medium">{current.label}</span></> : 'Dashboard'}
+        {current ? <><span className="text-slate-600">{panel.name} / </span><span className="text-white font-medium">{current.label}</span></> : panel.name}
       </p>
 
       <div className="flex-1 flex items-center justify-end gap-2 lg:gap-3">
@@ -58,7 +58,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
           </kbd>
         </button>
 
-        <div className="sm:relative" ref={notifRef}>
+        {panel.workspace && <div className="sm:relative" ref={notifRef}>
           <button
             onClick={() => { setNotifOpen((v) => !v); setUserMenu(false); }}
             className="relative w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.05] transition-colors"
@@ -102,7 +102,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
               </div>
             </div>
           )}
-        </div>
+        </div>}
 
         <div className="relative" ref={menuRef}>
           <button
@@ -116,7 +116,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
             <ChevronDown className="hidden xl:block w-3.5 h-3.5 text-slate-500" />
           </button>
           {userMenu && (
-            <div className="absolute right-0 mt-2 w-52 glass-panel bg-surface-850 p-1.5 shadow-glass">
+            <div className="absolute right-0 mt-2 w-60 glass-panel bg-surface-850 p-1.5 shadow-glass">
               <div className="px-3 py-2.5 border-b border-white/[0.06] mb-1.5">
                 <p className="text-sm font-semibold text-white">{user.name}</p>
                 <p className="text-xs text-slate-500">{user.email}</p>
@@ -124,7 +124,7 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
               {[
                 { icon: UserCircle, label: 'Profile', to: '/settings' },
                 { icon: Settings, label: 'Settings', to: '/settings' },
-                ...(user.role === 'Admin' ? [{ icon: Gauge, label: 'Admin Panel', to: '/admin' }] : []),
+                ...panelsFor(user).filter((p) => p.id !== panel.id).map((p) => ({ icon: ArrowRightLeft, label: p.name, to: p.home })),
               ].map((i) => (
                 <Link
                   key={i.label}
@@ -192,7 +192,8 @@ function NotificationRow({
 function GlobalSearch() {
   const { searchOpen, setSearchOpen } = useApp();
   const repos = useRepos().data ?? [];
-  const isAdmin = useAccount().role === 'Admin';
+  const user = useAccount();
+  const panel = panelAt(useLocation().pathname);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -206,11 +207,11 @@ function GlobalSearch() {
 
   if (!searchOpen) return null;
 
-  const pages = [...navItems.map((n) => ({ ...n, type: 'Page' })), ...(isAdmin ? adminItems.map((n) => ({ ...n, type: 'Admin Panel' })) : [])];
+  const pages = itemsFor(panel, user).map((n) => ({ ...n, type: 'Page' }));
   const pageMatches = query.length > 1
-    ? pages.filter((n) => `${n.type} ${n.label}`.toLowerCase().includes(query.toLowerCase()))
+    ? pages.filter((n) => n.label.toLowerCase().includes(query.toLowerCase()))
     : [];
-  const repoMatches = query.length > 1
+  const repoMatches = query.length > 1 && panel.id === 'user'
     ? repos.filter((r) => r.name.toLowerCase().includes(query.toLowerCase()))
     : [];
 
@@ -224,7 +225,7 @@ function GlobalSearch() {
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pages, repositories..."
+            placeholder={panel.id === 'user' ? 'Search pages, repositories...' : 'Search pages...'}
             className="flex-1 bg-transparent py-3.5 text-sm text-white placeholder:text-slate-500 focus:outline-none"
           />
           <kbd className="text-[10px] text-slate-500 border border-white/[0.08] rounded px-1.5 py-0.5">ESC</kbd>

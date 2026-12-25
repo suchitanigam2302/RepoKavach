@@ -12,6 +12,7 @@ import { useApi } from '@/lib/useApi';
 import { AutomaticPipelines } from './AutomaticPipelines';
 import { ContainerImage } from './ContainerImage';
 import { GithubAccess } from './GithubAccess';
+import { ScheduledScans } from './ScheduledScans';
 
 export default function RepositoryDetails() {
   const { repoId } = useParams<{ repoId: string }>();
@@ -98,6 +99,7 @@ export default function RepositoryDetails() {
       <GithubAccess repo={repo} reload={reload} />
 
       <AutomaticPipelines repo={repo} reload={reload} />
+      <ScheduledScans repo={repo} reload={reload} />
       <ContainerImage repo={repo} reload={reload} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-6">

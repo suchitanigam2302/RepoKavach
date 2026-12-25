@@ -1,14 +1,15 @@
 import { Schema, model } from 'mongoose';
-import { ref, text, workspaceRef } from './shared.js';
+import { owned, ref, text } from './shared.js';
 
 /** One member's own GitHub account. Its tokens act as that person, so nobody else may use or see them. */
 export const GithubAccount = model('GithubAccount', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   user: ref('User'),
   githubId: { type: Number, required: true },
   login: text(100),
   secrets: { type: String, select: false, default: null }, // encrypted JSON: the access and refresh tokens
   expiresAt: { type: Date, default: null }, // of the access token. null = it does not expire
+  refreshingUntil: { type: Date, default: null }, // one process is getting new tokens, the others wait for them
   status: { type: String, enum: ['active', 'revoked'], default: 'active' },
   connectedAt: { type: Date, default: Date.now },
 }, { timestamps: true })
@@ -18,7 +19,7 @@ export const GithubAccount = model('GithubAccount', new Schema({
 
 /** An organization whose owner installed the GitHub App. It has no stored token: the app asks for a short one when needed. */
 export const GithubOrganization = model('GithubOrganization', new Schema({
-  workspace: workspaceRef,
+  ...owned,
   accountId: { type: Number, required: true },
   login: text(100),
   installationId: { type: Number, required: true, index: true },

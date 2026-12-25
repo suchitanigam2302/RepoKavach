@@ -23,7 +23,7 @@ findings.param('id', async (req, _res, next, id) => {
 
 export const presentFinding = (f: FindingDoc, repo = '') => ({
   id: String(f._id), repo, scanner: f.scanner, ruleId: f.ruleId, title: f.title, description: f.description, severity: f.severity,
-  cve: f.cve ?? null, cwe: f.cwe ?? null, file: f.file, line: f.line ?? null, branch: f.branch, status: f.status,
+  cve: f.cve ?? null, cwe: f.cwe ?? null, threat: f.threat ? { exploited: f.threat.exploited, since: f.threat.since ?? null, epss: f.threat.epss ?? null } : null, file: f.file, line: f.line ?? null, branch: f.branch, status: f.status,
   falsePositiveReason: f.falsePositiveReason ?? null, detectedAt: f.createdAt, mandatory: isMandatory(f),
   remediation: {
     status: f.remediation?.status, effort: f.remediation?.effort, suggestedFix: f.remediation?.suggestedFix, steps: f.remediation?.steps,
@@ -47,6 +47,7 @@ findings.get('/', async (req, res) => {
     status: z.enum(['open', 'resolved', 'ignored']).optional(),
     remediation: remediationStatus.or(z.literal('any')).optional(),
     approval: z.enum(approvalStates).optional(),
+    attacked: z.literal('1').optional(),
     assigned: z.enum(['me', 'nobody']).optional(),
     repository: objectId.optional(),
     finding: objectId.optional(),
@@ -58,6 +59,7 @@ findings.get('/', async (req, res) => {
     ...visible(req.auth!),
     ...(f.repository && { repository: f.repository }),
     ...(f.status && { status: f.status }),
+    ...(f.attacked && { 'threat.exploited': true }),
     ...(f.finding && { _id: f.finding }),
     ...(f.assigned && { 'remediation.task.assignee': f.assigned === 'me' ? req.auth!.user : null }),
     // Ignored findings are only listed if ignoring them needs, or had, an approval.
@@ -66,22 +68,25 @@ findings.get('/', async (req, res) => {
   };
   const waiting = (state: (typeof approvalStates)[number]) => ({ 'remediation.status': 'pending-approval' as const, ...inState('remediation.closure.deadline', state) });
   const where = { ...base, ...(f.severity && { severity: f.severity }), ...(f.remediation && f.remediation !== 'any' && { 'remediation.status': f.remediation }), ...(f.approval && waiting(f.approval)) };
-  const [items, total, bySeverity, byRemediation, byApproval] = await Promise.all([
+  const [items, total, bySeverity, byRemediation, byApproval, attacked] = await Promise.all([
     Finding.aggregate([
       { $match: Finding.find(where).cast(Finding) as object },
-      { $addFields: { rank: { $indexOfArray: [[...severities], '$severity'] } } },
-      { $sort: { rank: 1, createdAt: -1, _id: 1 } }, { $skip: (f.page - 1) * f.limit }, { $limit: f.limit },
+      { $addFields: { rank: { $indexOfArray: [[...severities], '$severity'] }, attacked: { $eq: ['$threat.exploited', true] } } },
+      // First what is attacked already, then by severity, then what will probably be attacked.
+      { $sort: { attacked: -1, rank: 1, 'threat.epss': -1, createdAt: -1, _id: 1 } }, { $skip: (f.page - 1) * f.limit }, { $limit: f.limit },
     ]),
     Finding.countDocuments(where),
     Promise.all(severities.map((severity) => Finding.countDocuments({ ...base, severity }))),
     Promise.all(remediationStatus.options.map((s) => Finding.countDocuments({ ...base, 'remediation.status': s }))),
     Promise.all(approvalStates.map((s) => Finding.countDocuments({ ...base, ...waiting(s) }))),
+    Finding.countDocuments({ ...visible(req.auth!), status: 'open', 'threat.exploited': true }),
   ]);
   res.json({
     items: await Promise.all(items.map((i) => present(i, req, names.get(String(i.repository))))), total,
     severityCounts: Object.fromEntries(severities.map((s, i) => [s, bySeverity[i]])),
     remediationCounts: Object.fromEntries(remediationStatus.options.map((s, i) => [s, byRemediation[i]])),
     approvalCounts: Object.fromEntries(approvalStates.map((s, i) => [s, byApproval[i]])),
+    attackedCount: attacked,
     repositories: repos.map((r) => ({ id: String(r._id), name: r.name })),
   });
 });

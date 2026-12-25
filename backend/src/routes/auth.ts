@@ -1,21 +1,24 @@
 import { Router } from 'express';
-import type { Types } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { limitByAccount, limitByAddress } from '../middleware/auth.js';
-import { Invite, Membership, PasswordReset, Session, User, Workspace } from '../models/index.js';
-import { describeAccount, isDuplicate } from '../services/accounts.js';
-import { logActivity, logSecurity } from '../services/activity.js';
+import { Invite, Membership, openInvite, Organization, OrganizationMembership, PasswordReset, Session, User, Workspace } from '../models/index.js';
+import { acrossOrganizations } from '../models/tenant.js';
+import { describeAccount, isDuplicate, lastMembership } from '../services/accounts.js';
+import { logSecurity } from '../services/activity.js';
 import { sendMail } from '../services/mailer.js';
+import { createOrganization, join, requireNotDeactivated } from '../services/organizations.js';
+import { requireMemberRoom } from '../services/plans.js';
 import { endSession, refreshSession, startSession } from '../services/sessions.js';
 import { consumeTwoFactorCode } from '../services/twoFactor.js';
+import { confirmEmail, sendVerification, takeOver } from '../services/verification.js';
 import { hashToken, randomToken } from '../utils/crypto.js';
-import { ApiError, badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
+import { ApiError, badRequest, conflict, unauthorized } from '../utils/errors.js';
 import { hashPassword, newPassword, verifyPassword } from '../utils/password.js';
 import { parse } from '../utils/validate.js';
 
 export const auth = Router();
-auth.use(['/register', '/login', '/forgot', '/reset', '/invite'], limitByAddress());
+auth.use(['/register', '/login', '/forgot', '/reset', '/invite', '/verify'], limitByAddress());
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const name = z.string().trim().min(1).max(100);
@@ -23,27 +26,30 @@ const password = z.string().min(1).max(200);
 const token = z.string().min(20).max(100);
 
 auth.post('/register', async (req, res) => {
-  const body = parse(z.object({ name, email, password: newPassword, workspace: name }), req.body);
+  const body = parse(z.object({ name, email, password: newPassword, organization: name.optional(), workspace: name }), req.body);
   const passwordHash = await hashPassword(body.password);
-  const workspace = await Workspace.create({ name: body.workspace });
-  let userId: Types.ObjectId | undefined;
+  let userId;
   try {
-    userId = (await User.create({ name: body.name, email: body.email, passwordHash }))._id;
-    await Membership.create({ workspace: workspace._id, user: userId, role: 'Admin' });
+    userId = (await User.create({ name: body.name, email: body.email, passwordHash, emailVerified: !env.VERIFY_EMAIL }))._id;
   } catch (err) {
-    // Undo a half-finished registration.
-    await workspace.deleteOne();
-    if (userId) await User.deleteOne({ _id: userId });
     if (isDuplicate(err)) throw conflict('An account with this email already exists.');
     throw err;
   }
-  const accessToken = await startSession(req, res, userId, workspace._id);
-  await logSecurity(req, userId, 'sign-in', 'success', 'created the workspace and signed in with', 'a password', workspace._id);
-  res.status(201).json({ accessToken, user: await describeAccount(userId, workspace._id) });
+  let workspace;
+  try {
+    workspace = await createOrganization(userId, body.organization ?? body.workspace, body.workspace);
+  } catch (err) {
+    await User.deleteOne({ _id: userId }); // undo a half-finished registration
+    throw err;
+  }
+  const accessToken = await startSession(req, res, userId, workspace);
+  await logSecurity(req, userId, 'sign-in', 'success', 'created the workspace and signed in with', 'a password', workspace);
+  if (env.VERIFY_EMAIL) await sendVerification(userId, body.email);
+  res.status(201).json({ accessToken, user: await describeAccount(userId, workspace) });
 });
 
 auth.post('/login', limitByAccount(), async (req, res) => {
-  const body = parse(z.object({ email, password, code: z.string().trim().max(32).optional() }), req.body);
+  const body = parse(z.object({ email, password, code: z.string().trim().max(32).optional(), organization: name.optional() }), req.body);
   const user = await User.findOne({ email: body.email }).select('+passwordHash');
   if (!(await verifyPassword(body.password, user?.passwordHash)) || !user) {
     void logSecurity(req, user?._id, 'sign-in', 'failure', 'failed to sign in:', 'wrong password'); // not awaited: the answer takes equally long for unknown accounts
@@ -59,21 +65,32 @@ auth.post('/login', limitByAccount(), async (req, res) => {
       throw new ApiError(401, 'two_factor_invalid', 'That code is not valid or was already used.');
     }
   }
-  const membership = await Membership.findOne({ user: user._id });
-  if (!membership) throw forbidden('Your account is not part of a workspace. Ask an admin to invite you.');
+  // Somebody who was removed from their last workspace keeps the account. They can accept an invitation, or start an organization of their own here.
+  const found = await lastMembership(user._id);
+  if (!found && !body.organization) throw new ApiError(403, 'no_workspace', (await acrossOrganizations(() => Membership.exists({ user: user._id })))
+    ? 'Your access was deactivated. Ask an Owner of your organization to activate it again, or create your own organization.'
+    : 'Your account is not part of a workspace. Ask an admin to invite you, or create your own organization.');
+  const workspace = found?.workspace ?? (await createOrganization(user._id, body.organization!, body.organization!));
 
   const device = (req.get('user-agent') ?? '').slice(0, 300);
   const alert = user.preferences?.sessionAlerts && !(await Session.exists({ user: user._id, userAgent: device }));
-  const accessToken = await startSession(req, res, user._id, membership.workspace);
-  if (second === 'recovery') await logSecurity(req, user._id, 'recovery-code', 'success', 'used a recovery code to', 'sign in', membership.workspace);
-  await logSecurity(req, user._id, 'sign-in', 'success', 'signed in with', second === 'recovery' ? 'a password and a recovery code' : second ? 'a password and an authenticator code' : 'a password', membership.workspace);
+  const accessToken = await startSession(req, res, user._id, workspace);
+  if (second === 'recovery') await logSecurity(req, user._id, 'recovery-code', 'success', 'used a recovery code to', 'sign in', workspace);
+  await logSecurity(req, user._id, 'sign-in', 'success', 'signed in with', second === 'recovery' ? 'a password and a recovery code' : second ? 'a password and an authenticator code' : 'a password', workspace);
   if (alert) {
     void sendMail({
       to: user.email, subject: 'New sign-in to RepoKavach',
       text: `Your RepoKavach account was signed in to from a new device:\n${device || 'Unknown device'}\n\nIf this was not you, change your password now.`,
     });
   }
-  res.json({ accessToken, user: await describeAccount(user._id, membership.workspace) });
+  res.json({ accessToken, user: await describeAccount(user._id, workspace) });
+});
+
+/** The link proves who reads the mailbox, so it works without signing in, also on another device. */
+auth.post('/verify', async (req, res) => {
+  const { user, email: address, moved } = await confirmEmail(parse(z.object({ token }), req.body).token);
+  await logSecurity(req, user, moved ? 'email-change' : 'email-verify', 'success', moved ? 'changed their email address to' : 'confirmed the email address', address);
+  res.status(204).end();
 });
 
 auth.post('/refresh', async (req, res) => {
@@ -108,30 +125,35 @@ auth.post('/reset', async (req, res) => {
     await logSecurity(req, null, 'password-reset', 'failure', '', '');
     throw badRequest('This reset link has expired or was already used.');
   }
-  await User.updateOne({ _id: reset.user }, { passwordHash: await hashPassword(body.password), passwordChangedAt: new Date() });
-  await Session.deleteMany({ user: reset.user });
+  await takeOver(reset.user, await hashPassword(body.password));
   await logSecurity(req, reset.user, 'password-reset', 'success', 'reset their password with', 'an emailed link');
   res.status(204).end();
 });
 
 const findInvite = async (value: string) => {
-  const invite = await Invite.findOne({ tokenHash: hashToken(value), expiresAt: { $gt: new Date() } });
+  const invite = await Invite.findOne({ tokenHash: hashToken(value), ...openInvite() });
   if (!invite) throw badRequest('This invitation has expired or was withdrawn.');
   return invite;
 };
 
 auth.post('/invite/preview', async (req, res) => {
   const invite = await findInvite(parse(z.object({ token }), req.body).token);
-  const workspace = await Workspace.findById(invite.workspace).lean();
-  res.json({ name: invite.name, email: invite.email, role: invite.role, workspace: workspace?.name });
+  const [workspace, organization, account] = await Promise.all([Workspace.findById(invite.workspace).lean(), Organization.findById(invite.organization).lean(), User.exists({ email: invite.email, emailVerified: { $ne: false } })]);
+  // Whoever holds this link reads the mailbox of that address, so they may know whether it has an account.
+  res.json({ name: invite.name, email: invite.email, role: invite.role, workspace: workspace?.name, organization: organization?.name, hasAccount: Boolean(account) });
 });
 
 /** New people choose a password. Someone who already has an account must enter their existing one. */
 auth.post('/invite/accept', async (req, res) => {
-  const body = parse(z.object({ token, name, password, code: z.string().trim().max(32).optional() }), req.body);
+  const body = parse(z.object({ token, name: name.optional(), password, code: z.string().trim().max(32).optional() }), req.body);
   const invite = await findInvite(body.token);
   let user = await User.findOne({ email: invite.email }).select('+passwordHash');
-  if (user) {
+  // Somebody registered this address but never confirmed it. The invitation reached its real reader, so the account is theirs now.
+  const claimed = user?.emailVerified === false ? user._id : null;
+  if (claimed) {
+    if (await Membership.exists({ user: claimed, workspace: invite.workspace })) throw conflict('You are already a member of this workspace.');
+    await requireNotDeactivated(invite.organization, claimed);
+  } else if (user) {
     if (!(await verifyPassword(body.password, user.passwordHash))) {
       await logSecurity(req, user._id, 'sign-in', 'failure', 'failed to accept an invitation:', 'wrong password', invite.workspace);
       throw badRequest('You already have a RepoKavach account. Enter its current password.');
@@ -139,15 +161,17 @@ auth.post('/invite/accept', async (req, res) => {
     if (user.twoFactor?.enabled && !(body.code && (await consumeTwoFactorCode(user._id, body.code)))) {
       throw new ApiError(400, 'two_factor_required', 'Enter the code from your authenticator app.');
     }
-    if (await Membership.exists({ user: user._id })) throw conflict('Your account already belongs to a workspace.');
+    if (await Membership.exists({ user: user._id, workspace: invite.workspace })) throw conflict('You are already a member of this workspace.');
+    await requireNotDeactivated(invite.organization, user._id);
   }
-  const passwordHash = user ? null : await hashPassword(parse(z.object({ password: newPassword }), body).password);
+  if (!user || !(await acrossOrganizations(() => OrganizationMembership.exists({ organization: invite.organization, user: user!._id })))) await requireMemberRoom(invite.organization);
+  const passwordHash = user && !claimed ? null : await hashPassword(parse(z.object({ password: newPassword }), body).password);
 
   // Claim the invite before creating anything, so it can only be used once.
   if (!(await Invite.findOneAndDelete({ _id: invite._id, tokenHash: invite.tokenHash }))) throw badRequest('This invitation was already used.');
-  user ??= await User.create({ name: body.name, email: invite.email, passwordHash: passwordHash! });
-  await Membership.create({ workspace: invite.workspace, user: user._id, role: invite.role });
-  await logActivity(invite.workspace, user._id, { type: 'team', action: 'joined the workspace as', target: invite.role });
+  if (claimed) await takeOver(claimed, passwordHash!, { name: body.name ?? invite.name });
+  user ??= await User.create({ name: body.name ?? invite.name, email: invite.email, passwordHash: passwordHash! });
+  await join(invite, user._id);
   const accessToken = await startSession(req, res, user._id, invite.workspace);
   await logSecurity(req, user._id, 'sign-in', 'success', 'signed in with', 'an invitation', invite.workspace);
   res.status(201).json({ accessToken, user: await describeAccount(user._id, invite.workspace) });

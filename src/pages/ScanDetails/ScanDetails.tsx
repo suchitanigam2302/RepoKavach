@@ -2,14 +2,16 @@ import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Clock, GitBranch, ScanSearch, MapPin, FileCode, Wrench,
-  ShieldCheck, CalendarDays, Zap, XCircle,
+  ShieldCheck, CalendarDays, Download, Zap, XCircle,
 } from 'lucide-react';
 import { PageHeader, StatusBadge, EmptyState, SkeletonRows } from '@/components/common/ui';
+import { ThreatBadge } from '@/components/common/Threat';
+import { JobPanel } from '@/components/common/JobPanel';
 import { StageList } from '@/components/common/StageList';
 import { useAccount, useCanEdit } from '@/context/AuthContext';
-import { severityMeta, statusMeta } from '@/data/status';
+import { isJobActive, severityMeta, statusMeta, triggerText } from '@/data/status';
 import type { ScanDetail } from '@/data/types';
-import { api } from '@/lib/api';
+import { api, download } from '@/lib/api';
 import { duration, formatDate, location, scoreColor } from '@/lib/format';
 import { useAction } from '@/lib/useAction';
 import { useApi } from '@/lib/useApi';
@@ -21,7 +23,7 @@ export default function ScanDetails() {
   const { timezone } = useAccount().preferences;
   const canEdit = useCanEdit();
   const { busy, act } = useAction();
-  const { data: scan, error, reload } = useApi<ScanDetail>(`/scans/${scanId}`, (s) => (isActive(s) ? 2000 : null));
+  const { data: scan, error, reload } = useApi<ScanDetail>(`/scans/${scanId}`, (s) => (isActive(s) || isJobActive(s.job) ? 2000 : null));
 
   if (!scan && !error) return <div className="glass-panel overflow-hidden"><SkeletonRows /></div>;
   if (!scan) {
@@ -46,10 +48,11 @@ export default function ScanDetails() {
       <PageHeader
         breadcrumb={['Dashboard', 'Scan History', scan.id]}
         title={`Scan ${scan.id}`}
-        subtitle={`Security scan of ${scan.repo}@${scan.branch}, ${scan.trigger === 'manual' ? 'started by hand' : `started by a ${scan.trigger.replace('_', ' ')}`}.`}
+        subtitle={`Security scan of ${scan.repo}@${scan.branch}, ${triggerText[scan.trigger]}.`}
         actions={
           <>
             {active && canEdit && <button className="btn-danger" onClick={cancel} disabled={busy}><XCircle className="w-4 h-4" /> Cancel scan</button>}
+            {complete && <button className="btn-secondary" disabled={busy} title="For GitHub code scanning and editors" onClick={() => act(() => download(`/scans/${scan.id}/sarif`))}><Download className="w-4 h-4" /> SARIF</button>}
             <Link to="/scan-history" className="btn-secondary">
               <ArrowLeft className="w-4 h-4" /> Back to History
             </Link>
@@ -76,6 +79,8 @@ export default function ScanDetails() {
         <StageList stages={scan.stages} />
       </div>
 
+      {scan.job && <div className="glass-panel p-5 mb-6"><JobPanel job={scan.job} /></div>}
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-6">
         <div className="glass-panel p-5">
           <h3 className="text-sm font-semibold text-white mb-4">Findings by severity</h3>
@@ -101,7 +106,7 @@ export default function ScanDetails() {
             <GitBranch className="w-3.5 h-3.5 shrink-0" />
             <span className="font-mono">{scan.branch}</span>
             <span className="text-slate-600">·</span>
-            <span>{scan.trigger.replace('_', ' ')} trigger</span>
+            <span>{triggerText[scan.trigger]}</span>
           </div>
         </div>
 
@@ -136,7 +141,7 @@ export default function ScanDetails() {
                           <MapPin className="w-3 h-3 shrink-0" /> {location(f)}
                         </span>
                       </td>
-                      <td className="table-cell text-sm text-slate-300">{f.title}</td>
+                      <td className="table-cell text-sm text-slate-300">{f.title} <ThreatBadge threat={f.threat} /></td>
                       <td className="table-cell">
                         <StatusBadge meta={severityMeta[f.severity]} />
                       </td>

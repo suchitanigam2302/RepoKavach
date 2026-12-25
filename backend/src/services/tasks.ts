@@ -13,6 +13,7 @@ export async function assignFinding(id: string, input: TaskInput, actor: { works
   const member = input.member ? await Membership.findOne({ _id: input.member, workspace }).lean() : null;
   if (input.member && !member) throw notFound('Member');
   if (member?.role === 'Viewer') throw conflict('Viewers cannot work on findings. Choose a developer or an admin.');
+  if (member?.active === false) throw conflict('This person was deactivated. Choose somebody else.');
   const known = await Finding.findOne({ _id: id, workspace }).select('repository').lean();
   if (!known) throw notFound('Finding');
   const repository = await Repository.findById(known.repository).select('owner name shared').lean();

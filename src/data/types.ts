@@ -11,6 +11,7 @@ export interface Repo {
   image: string | null; // the linked Docker image
   source: 'link' | 'personal' | 'organization'; // where the access comes from
   shared: boolean; // false = only you can see it
+  schedule: { every: 'daily' | 'weekly'; nextAt: string | null } | null;
 }
 
 export interface BranchInfo { name: string; commit: string; protected: boolean }
@@ -43,11 +44,19 @@ export interface ScanStage {
 
 export interface Scan {
   id: string; repoId: string; repo: string; owner: string; branch: string; commit: string | null; modules: ScanModule[];
-  trigger: string; status: ScanStatus; createdAt: string; startedAt: string | null; finishedAt: string | null;
+  trigger: 'manual' | 'push' | 'pull_request' | 'schedule' | 'ci'; status: ScanStatus; createdAt: string; startedAt: string | null; finishedAt: string | null;
   severityCounts: SeverityCounts; score: number | null; error: string | null; stages: ScanStage[];
   policyResults: { policy: string; passed: boolean; blocking: boolean; detail: string }[];
 }
-export interface ScanDetail extends Scan { findings: Finding[]; findingCount: number }
+export interface ScanDetail extends Scan { findings: Finding[]; findingCount: number; job: Job | null }
+
+/** Work that a worker process does in the background. */
+export interface Job {
+  id: string; type: 'scan' | 'report'; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; attempts: number; maxAttempts: number; error: string | null;
+  createdAt: string; startedAt: string | null; finishedAt: string | null; nextAttemptAt: string | null;
+  log: { at: string; level: 'info' | 'warning' | 'error'; message: string }[];
+}
+export interface JobEntry extends Job { title: string; link: string | null }
 
 export type PipelineStageKey = 'development' | 'scanning' | 'fixing' | 'approval' | 'production';
 export type PipelineStatus = 'scanning' | 'blocked' | 'approval' | 'production' | 'released' | 'rejected' | 'cancelled';
@@ -76,7 +85,8 @@ export interface ApprovalSettings {
 export type RemediationStatus = 'unresolved' | 'in-progress' | 'pending-approval' | 'approved' | 'rejected' | 'resolved';
 export interface Finding {
   id: string; repo: string; scanner: string; ruleId: string; title: string; description: string; severity: Severity;
-  cve: string | null; cwe: string | null; file: string; line: number | null; branch: string;
+  cve: string | null; cwe: string | null; threat: { exploited: boolean; since: string | null; epss: number | null } | null; file: string; // threat: null = nothing is known, or not a published vulnerability
+  line: number | null; branch: string;
   status: 'open' | 'resolved' | 'ignored'; falsePositiveReason: string | null; detectedAt: string;
   /** Critical and high: closing it needs approved evidence. */
   mandatory: boolean;
@@ -95,6 +105,7 @@ export interface FindingPage extends Page<Finding> {
   severityCounts: SeverityCounts;
   remediationCounts: Record<RemediationStatus, number>;
   approvalCounts: Record<ApprovalState, number>;
+  attackedCount: number; // open ones that are known to be exploited, whatever the filters
   repositories: { id: string; name: string }[];
 }
 
@@ -119,7 +130,7 @@ export interface AdminOverview {
   pipelines: { open: number; scanning: number; blocked: number; approval: number; production: number; released: number };
   approvals: Record<ApprovalState, { fixes: number; pipelines: number }>;
   agent: { total: number; done: number; failed: number; declined: number };
-  automation: { repositories: number; integrations: number };
+  automation: { repositories: number; integrations: number; apiKeys: number };
   records: { repositories: number; scans: number; findings: number; pipelines: number; reports: number; activity: number };
 }
 
@@ -128,12 +139,12 @@ export type HealthStatus = 'ok' | 'warning' | 'down' | 'off' | 'unknown';
 export interface PlatformHealth {
   status: Exclude<HealthStatus, 'off' | 'unknown'>;
   checkedAt: string;
-  checks: { key: 'database' | 'worker' | 'scanners' | 'email' | 'github' | 'gemini'; name: string; status: HealthStatus; detail: string }[];
+  checks: { key: 'database' | 'queue' | 'worker' | 'scanners' | 'email' | 'github' | 'threats' | 'gemini'; name: string; status: HealthStatus; detail: string }[];
   queue: { queued: number; running: number; oldestAt: string | null };
   server: { startedAt: string; memoryMb: number };
 }
 
-export interface PolicyConfig { maxCritical?: number; maxHigh?: number; failOnSecrets?: boolean; maxAgeDays?: number }
+export interface PolicyConfig { maxCritical?: number; maxHigh?: number; failOnSecrets?: boolean; failOnExploited?: boolean; maxAgeDays?: number }
 export interface Policy {
   id: string; name: string; description: string; category: 'threshold' | 'gate' | 'compliance'; enabled: boolean; config: PolicyConfig;
 }
@@ -158,19 +169,52 @@ export interface DockerImage {
   containers: { name: string; running: boolean }[]; repositories: { id: string; name: string; image: string }[];
 }
 
+export const companySizes = ['1-10', '11-50', '51-200', '201-1000', '1000+'] as const;
+export const organizationRoles = ['Owner', 'Admin', 'Security Manager', 'Developer', 'Viewer'] as const;
+export type OrganizationRole = (typeof organizationRoles)[number];
+export type OrganizationPermission = 'members' | 'workspaces' | 'profile' | 'security';
+
+export interface OrganizationInfo {
+  id: string; name: string; role: OrganizationRole; permissions: OrganizationPermission[]; createdAt: string; members: number; deleteAt: string | null; plan: PlanId;
+  profile: { website: string; industry: string; size: '' | (typeof companySizes)[number]; country: string; contactEmail: string; description: string };
+  workspaces: { id: string; name: string; createdAt: string; members: number; repositories: number; role: TeamMember['role'] | null }[]; // only their own, for people who manage neither members nor workspaces
+}
+
+export const planNames = { free: 'Free', team: 'Team', business: 'Business', unlimited: 'Unlimited' } as const;
+export type PlanId = keyof typeof planNames;
+/** null = no limit */
+export interface PlanUsage {
+  plan: PlanId; plans: { id: PlanId; label: string; members: number | null; repositories: number | null; scansPerMonth: number | null }[];
+  usage: { members: number; invited: number; repositories: number; scans: number }; resetsAt: string;
+}
+export interface ApiKey { id: string; name: string; hint: string; createdBy: string; createdAt: string; expiresAt: string | null; lastUsedAt: string | null }
+
+/** An organization as platform admins see it. */
+export interface PlatformOrganizationRow {
+  id: string; name: string; plan: PlanId; deleteAt: string | null; createdAt: string; owner: { name: string; email: string } | null; lastActiveAt: string | null;
+  members: number; workspaces: number; repositories: number; scans: number;
+}
+
+export interface OrganizationMember {
+  id: string; name: string; email: string; role: OrganizationRole; status: 'active' | 'inactive' | 'invited' | 'expired'; isYou: boolean; lastActiveAt: string | null;
+  canManage: boolean; permissions: OrganizationPermission[]; customPermissions: boolean; expiresAt: string | null; // expiresAt: of an invitation
+  workspaces: { id: string; role: TeamMember['role'] }[];
+}
+
 export interface TeamMember {
-  id: string; name: string; email: string; role: 'Admin' | 'Developer' | 'Viewer'; status: 'active' | 'invited';
+  id: string; name: string; email: string; role: 'Admin' | 'Developer' | 'Viewer'; status: 'active' | 'inactive' | 'invited';
   reportsTo: string | null; lastActiveAt: string | null; isYou: boolean;
 }
 
 export interface ReportSummary {
   id: string; name: string; format: 'PDF' | 'CSV'; periodStart: string; periodEnd: string;
   repos: number; scans: number; score: number | null; critical: number; createdAt: string;
+  status: 'queued' | 'running' | 'ready' | 'failed'; error: string | null; // the file and the figures exist once it is ready
 }
 
 export type ActivityType = 'scan' | 'repository' | 'report' | 'policy' | 'team' | 'integration' | 'vulnerability' | 'security';
-export type SecurityEvent = 'sign-in' | 'sign-in-blocked' | 'sign-out' | 'session-replay' | 'password-change' | 'password-reset-request' | 'password-reset' | 'two-factor-enable' | 'two-factor-disable' | 'recovery-code' | 'email-change';
-/** `event`, `outcome` and `ip` are only set for type security, which only admins receive. */
+export type SecurityEvent = 'sign-in' | 'sign-in-blocked' | 'sign-out' | 'session-replay' | 'password-change' | 'password-reset-request' | 'password-reset' | 'two-factor-enable' | 'two-factor-disable' | 'recovery-code' | 'email-change' | 'email-verify' | 'data-export' | 'account-delete' | 'organization-delete';
+/** `event`, `outcome` and `ip` are only set for type security, which only admins and people with the security permission receive. */
 export interface ActivityEntry { id: string; actor: string; action: string; type: ActivityType; target: string; createdAt: string; event: SecurityEvent | null; outcome: 'success' | 'failure' | null; ip: string | null }
 export interface ActivityCheck { intact: boolean; problem: string | null; checked: number; unprotected: number }
 

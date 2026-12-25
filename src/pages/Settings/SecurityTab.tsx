@@ -8,6 +8,7 @@ import { Field } from '@/pages/Auth/AuthLayout';
 import { api, errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { useSubmit } from '@/lib/useSubmit';
+import { DeleteAccount } from './DeleteAccount';
 import { SectionHeader } from './parts';
 
 type Dialog = 'password' | 'enable' | 'scan' | 'codes' | 'disable' | null;
@@ -91,6 +92,8 @@ export function SecurityTab() {
         </div>
         <button className="btn-secondary !py-2 text-xs" onClick={() => open('password')}>Change password</button>
       </div>
+
+      <DeleteAccount />
 
       <Modal open={dialog !== null} onClose={close} title={dialog ? titles[dialog] : ''}>
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (dialog === 'codes') close(); else void submit(); }}>
